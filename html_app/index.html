@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Dart Scorer</title>
+<meta name="claude:search" content="Dart-Zähler im Browser: 301/501/701 mit Single/Double In und Single/Double/Master Out, Cricket, Around the Clock, Shanghai, Killer und Hammer-Cricket. Große Tasten für die Eingabe am Board, einzelne Würfe lassen sich korrigieren, Statistiken wie Average, Checkout-Quote und 180er. Dunkles, deutsches Oberflächendesign wie ein Scoreboard-App.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#0f1512;--card:#1a241f;--card2:#243229;--fg:#eef3ef;--mut:#93a69a;--acc:#2fbf71;--accfg:#06210f;--warn:#ff6b5e;--gold:#f2c14e}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:16px/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+#app{max-width:720px;margin:0 auto;min-height:100%;display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+header{display:flex;align-items:center;gap:8px;padding:10px 12px}
+header h1{font-size:20px;margin:0;flex:1}
+button{font:inherit;color:inherit;border:0;border-radius:12px;background:var(--card2);padding:12px 14px;cursor:pointer;touch-action:manipulation}
+button:active{filter:brightness(1.3)}
+button:disabled{opacity:.35;cursor:default}
+.pri{background:var(--acc);color:var(--accfg);font-weight:700}
+.danger{background:#4a2420;color:#ffd5d0}
+.menu{display:grid;gap:12px;padding:12px}
+.menu button{display:flex;gap:14px;align-items:center;text-align:left;padding:18px;background:var(--card)}
+.menu .ic{font-size:32px}.menu small{display:block;color:var(--mut)}
+.pad{padding:0 12px 16px;display:flex;flex-direction:column;gap:14px}
+.grp>label{display:block;color:var(--mut);font-size:13px;margin-bottom:6px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips button{background:var(--card);padding:12px 16px}
+.chips button.on{background:var(--acc);color:var(--accfg);font-weight:700}
+input[type=text]{width:100%;font:inherit;color:var(--fg);background:var(--card);border:1px solid #33463b;border-radius:12px;padding:12px}
+.prow{display:flex;gap:8px;margin-bottom:8px}
+.hint{color:var(--mut);font-size:13px}
+/* Spiel */
+.players{padding:0 10px;display:grid;gap:8px}
+.pl{background:var(--card);border-radius:14px;padding:10px 14px;display:flex;align-items:center;gap:10px;border:2px solid transparent}
+.pl.cur{border-color:var(--acc);background:#1f3a2b}
+.pl .n{flex:1;min-width:0}.pl .n b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pl .n span{color:var(--mut);font-size:13px;word-break:break-word}
+.pl .big{font-size:38px;font-weight:800;font-variant-numeric:tabular-nums}
+.info{padding:8px 12px;text-align:center;min-height:84px}
+.target{color:var(--gold);font-weight:600}.msg{color:var(--warn);font-weight:600;min-height:1.3em}
+.turn{display:flex;gap:8px;justify-content:center;margin-top:6px;flex-wrap:wrap}
+.turn button{padding:8px 14px;min-width:64px;font-weight:700;background:var(--card2)}
+.turn button.edit{outline:3px solid var(--gold)}
+.turn .lbl{color:var(--mut);align-self:center;font-size:13px}
+.win{font-size:22px;font-weight:800;color:var(--gold)}
+.keys{margin-top:auto;padding:6px 8px 10px;display:grid;gap:6px}
+.mult{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.mult button{padding:14px;background:var(--card)}.mult button.on{background:var(--acc);color:var(--accfg);font-weight:800}
+.mult button.on[data-m="2"]{background:#e8b33a}.mult button.on[data-m="3"]{background:#ff8a5e}
+.grid{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.grid button{font-size:26px;font-weight:700;height:clamp(52px,8.5vh,72px);padding:0}
+.last{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
+.last button{height:clamp(52px,8.5vh,72px);font-size:18px;font-weight:700;padding:0}
+@media (orientation:landscape) and (max-height:520px){.grid button,.last button{height:42px;font-size:20px}.info{min-height:60px}.pl .big{font-size:28px}}
+/* Statistik */
+.card{background:var(--card);border-radius:14px;margin:0 12px 10px;overflow:hidden}
+.card summary{padding:14px;cursor:pointer;font-weight:700;list-style:none}
+.card summary small{display:block;color:var(--mut);font-weight:400}
+.card .r{display:flex;justify-content:space-between;padding:9px 14px;border-top:1px solid #26352c}
+.card .r span:first-child{color:var(--mut)}
+.empty{padding:40px 20px;text-align:center;color:var(--mut)}
+.regeln{padding:0 14px 20px;color:var(--mut);font-size:14px}.regeln li{margin-bottom:6px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+'use strict';
+/* ============ Spiellogik (getrennt von der Oberfläche) ============ */
+const CRICKET = [20,19,18,17,16,15,25];
+const MODES = {x01:'01er',cricket:'Cricket',clock:'Around the Clock',shanghai:'Shanghai',killer:'Killer',hammer:'Hammer-Cricket'};
+const T = (b,m=1)=>({b,m});                       // Pfeil: b = 0 (daneben), 1..20, 25 (Bull); m = 1..3
+const val = t => t.b*t.m;
+const isDouble = t => t.m===2;
+function label(t){ if(t.b===0) return 'Daneben'; if(t.b===25) return t.m===2?'Bull':'25'; return ['','','D','T'][t.m]+t.b; }
+
+function shuffle(a,rnd){ for(let i=a.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a; }
+function makeConfig(o,rnd=Math.random){
+  const players=o.players;
+  const nums=shuffle(Array.from({length:20},(_,i)=>i+1),rnd).slice(0,players.length);
+  // Hammer: 20..15 plus 2 verschiedene Zufallsziele aus 12..14 oder Bull (keine Wiederholung)
+  const wild=shuffle([12,13,14,25],rnd).slice(0,2);
+  return {mode:o.mode,players,startScore:o.startScore||501,inRule:o.inRule||'single',outRule:o.outRule||'double',
+          legs:o.legs||1,lives:o.lives||3,killerNumbers:nums,hammerTargets:[20,19,18,17,16,15,...wild]};
+}
+
+class Match {
+  constructor(config,darts=[]){
+    this.c=config; this.winners=[]; this.throwers=[]; this.turn=[]; this.lastTurn=[]; this.message='';
+    this.current=0; this.round=0; this._starter=0; this._tsScore=0; this._tsIn=false; this._tPts=0; this._tInRound=0; this._sh=new Set();
+    this.players=config.players.map((name,i)=>{
+      const p={name,score:0,isIn:false,legsWon:0,legDarts:0,marks:Object.fromEntries(CRICKET.map(n=>[n,0])),progress:0,number:0,lives:0,killer:false,
+        st:{darts:0,points:0,f9Points:0,f9Darts:0,coTries:0,co:0,hiCo:0,s100:0,s140:0,s180:0,marks:0}};
+      if(config.mode==='x01') p.score=config.startScore;
+      if(config.mode==='killer'){p.number=config.killerNumbers[i];p.lives=config.lives;}
+      return p;
+    });
+    this._start();
+    for(const d of darts) this.add(d);
+  }
+  get finished(){return this.winners.length>0}
+  get player(){return this.players[this.current]}
+  get target(){
+    const c=this.c,p=this.player;
+    switch(c.mode){
+      case 'shanghai': {const r=Math.min(this.round+1,7);return `Runde ${r}/7: Ziel ${r}`}
+      case 'hammer': {const i=Math.min(this.round,c.hammerTargets.length-1),t=c.hammerTargets[i];return `Runde ${i+1}/8: Ziel ${t===25?'Bull':t}`}
+      case 'clock': return 'Ziel: '+(p.progress>=20?'Bull':p.progress+1);
+      case 'killer': return p.killer?'Du bist Killer: triff gegnerische Doubles':`Triff Double ${p.number}`;
+      default: return '';
+    }
+  }
+  _start(){this.turn=[];this._tsScore=this.player.score;this._tsIn=this.player.isIn;this._tPts=0}
+  add(t){
+    if(this.finished) return false;
+    const p=this.player; this.message=''; this.turn.push(t); this.throwers.push(this.current); p.st.darts++; p.legDarts++;
+    let end=false;
+    switch(this.c.mode){
+      case 'x01': end=this._x01(p,t);break;
+      case 'cricket': this._cricket(p,t);break;
+      case 'clock': this._clock(p,t);break;
+      case 'shanghai': this._shanghai(p,t);break;
+      case 'killer': this._killer(p,t);break;
+      case 'hammer': this._hammer(p,t);break;
+    }
+    if(!this.finished&&(end||this.turn.length===3)) this._end();
+    return true;
+  }
+  _canOne(s){
+    const o=this.c.outRule, ev=s===50||(s<=40&&s%2===0&&s>0);
+    if(o==='double') return ev;
+    if(o==='master') return ev||(s<=60&&s%3===0&&s>0);
+    return false;
+  }
+  _x01(p,t){
+    const c=this.c, f9=p.legDarts<=9;
+    if(f9) p.st.f9Darts++;
+    if(this._canOne(p.score)&&(p.isIn||c.inRule==='single')) p.st.coTries++;
+    if(!p.isIn){ if(c.inRule==='double'&&!isDouble(t)) return false; p.isIn=true; }
+    const rest=p.score-val(t);
+    const validOut=c.outRule==='single'||(c.outRule==='double'?isDouble(t):t.m>=2);
+    const bust=rest<0||(rest===0&&!validOut)||(rest===1&&c.outRule!=='single');
+    if(bust){
+      p.score=this._tsScore;p.isIn=this._tsIn;p.st.points-=this._tPts;
+      if(f9) p.st.f9Points-=this._tPts;
+      this._tPts=0;this.message=`${p.name}: Überworfen!`;return true;
+    }
+    p.score=rest;this._tPts+=val(t);p.st.points+=val(t);
+    if(f9) p.st.f9Points+=val(t);
+    if(rest===0){
+      if(c.outRule!=='single') p.st.co++;
+      p.st.hiCo=Math.max(p.st.hiCo,this._tsScore);
+      this._hs(p);this._winLeg(this.current);
+    }
+    return false;
+  }
+  _hs(p){ if(this._tPts===180)p.st.s180++; else if(this._tPts>=140)p.st.s140++; else if(this._tPts>=100)p.st.s100++; }
+  _winLeg(i){
+    const w=this.players[i]; w.legsWon++;
+    if(w.legsWon>=this.c.legs){this.winners=[i];return}
+    this.message=`${w.name} gewinnt das Leg!`; this.lastTurn=this.turn;
+    for(const p of this.players){p.score=this.c.startScore;p.isIn=false;p.legDarts=0}
+    this._starter=(this._starter+1)%this.players.length; this.current=this._starter; this._tInRound=0; this.round=0; this._start();
+  }
+  _cricket(p,t){
+    if(CRICKET.includes(t.b)){
+      const before=p.marks[t.b],added=Math.min(3-before,t.m);
+      p.marks[t.b]=before+added;
+      const extra=t.m-added, open=this.players.some(o=>o!==p&&o.marks[t.b]<3), sc=open?extra:0;
+      p.score+=sc*t.b; p.st.marks+=added+sc;
+    }
+    const closed=Object.values(p.marks).every(m=>m>=3);
+    if(closed&&this.players.every(o=>o.score<=p.score)) this.winners=[this.current];
+  }
+  _clock(p,t){
+    const goal=p.progress>=20?25:p.progress+1;
+    if(t.b===goal) p.progress++;
+    if(p.progress>20) this.winners=[this.current];
+  }
+  _shanghai(p,t){
+    if(this.turn.length===1) this._sh.clear();
+    if(t.b!==this.round+1) return;
+    p.score+=val(t); this._sh.add(t.m);
+    if(this._sh.size===3) this.winners=[this.current];
+  }
+  _killer(p,t){
+    if(!isDouble(t)) return;
+    if(!p.killer){ if(t.b===p.number) p.killer=true; return; }
+    for(const o of this.players){
+      if(o!==p&&o.number===t.b&&o.lives>0){o.lives--;this.message=`${o.name} verliert ein Leben`}
+    }
+    const alive=this.players.map((q,i)=>q.lives>0?i:-1).filter(i=>i>=0);
+    if(this.players.length>1&&alive.length===1) this.winners=alive;
+  }
+  _hammer(p,t){
+    const goal=this.c.hammerTargets[this.round], last=this.round===this.c.hammerTargets.length-1;
+    const factor=(last?[1,3,5]:[1,2,3])[this.turn.length-1];
+    if(t.b===goal) p.score+=val(t)*factor;
+    if(this.turn.length===3&&this.turn.every(d=>d.b!==goal)){
+      p.score-=goal*3; this.message=`${p.name}: Der Hammer fällt! -${goal*3}`;
+    }
+  }
+  _end(){
+    if(this.c.mode==='x01') this._hs(this.player);
+    this.lastTurn=this.turn; this._tInRound++;
+    let next=this.current;
+    do{next=(next+1)%this.players.length}while(this.c.mode==='killer'&&this.players[next].lives===0);
+    const active=this.c.mode==='killer'?this.players.filter(p=>p.lives>0).length:this.players.length;
+    if(this._tInRound>=active){
+      this._tInRound=0; this.round++;
+      const limit=this.c.mode==='shanghai'?7:this.c.mode==='hammer'?this.c.hammerTargets.length:null;
+      if(limit!==null&&this.round>=limit){
+        const best=Math.max(...this.players.map(p=>p.score));
+        this.winners=this.players.map((p,i)=>p.score===best?i:-1).filter(i=>i>=0); return;
+      }
+    }
+    this.current=next; this._start();
+  }
+}
+
+/* ============ Statistik ============ */
+function recordOf(m,i){
+  const p=m.players[i],s=p.st;
+  return {date:new Date().toISOString(),name:p.name,mode:m.c.mode,won:m.winners.includes(i),darts:s.darts,points:s.points,
+    f9Points:s.f9Points,f9Darts:s.f9Darts,coTries:s.coTries,co:s.co,hiCo:s.hiCo,s100:s.s100,s140:s.s140,s180:s.s180,marks:s.marks};
+}
+function summarize(records){
+  const out={};
+  for(const r of records){
+    const s=out[r.name]??={games:0,wins:0,xD:0,xP:0,fD:0,fP:0,tries:0,co:0,hi:0,s100:0,s140:0,s180:0,cD:0,marks:0};
+    s.games++; if(r.won)s.wins++;
+    if(r.mode==='x01'){s.xD+=r.darts;s.xP+=r.points;s.fD+=r.f9Darts;s.fP+=r.f9Points;s.tries+=r.coTries;s.co+=r.co;s.hi=Math.max(s.hi,r.hiCo);s.s100+=r.s100;s.s140+=r.s140;s.s180+=r.s180}
+    else if(r.mode==='cricket'){s.cD+=r.darts;s.marks+=r.marks}
+  }
+  for(const s of Object.values(out)){
+    s.winRate=s.games?100*s.wins/s.games:0; s.avg=s.xD?3*s.xP/s.xD:0; s.first9=s.fD?3*s.fP/s.fD:0;
+    s.coRate=s.tries?100*s.co/s.tries:0; s.mpr=s.cD?3*s.marks/s.cD:0;
+  }
+  return out;
+}
+const Store={
+  key:'dartscorer.records',
+  load(){try{return JSON.parse(localStorage.getItem(this.key)||'[]')}catch{return []}},
+  add(rs){try{localStorage.setItem(this.key,JSON.stringify([...this.load(),...rs]))}catch{}},
+  clear(){try{localStorage.removeItem(this.key)}catch{}},
+};
+
+/* ============ Oberfläche ============ */
+const $app=document.getElementById('app');
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let S={screen:'home',setup:{mode:'x01',startScore:501,inRule:'single',outRule:'double',legs:1,lives:3,names:['Spieler 1','Spieler 2']},
+       config:null,darts:[],mult:1,edit:null,saved:false,resetAsk:false};
+let match=null;
+function rebuild(){ match=S.config?new Match(S.config,S.darts):null; }
+function persist(){ try{window.claude?.hot?.snapshot(()=>({screen:S.screen,setup:S.setup,config:S.config,darts:S.darts}))}catch{} }
+function go(screen){ if(S.screen==='game') saveIfDone(); S.screen=screen; S.edit=null; render(); }
+function saveIfDone(){
+  if(match&&match.finished&&!S.saved){ S.saved=true; Store.add(match.players.map((_,i)=>recordOf(match,i))); }
+}
+function startGame(){
+  const s=S.setup;
+  const names=s.names.map((n,i)=>n.trim()||`Spieler ${i+1}`);
+  if(s.mode==='killer'&&names.length<2){ S.flash='Killer braucht mindestens 2 Spieler'; render(); return; }
+  S.config=makeConfig({mode:s.mode,players:names,startScore:s.startScore,inRule:s.inRule,outRule:s.outRule,legs:s.legs,lives:s.lives});
+  S.darts=[];S.mult=1;S.edit=null;S.saved=false;S.screen='game';rebuild();render();
+}
+function hit(b){
+  const t=T(b,b===0?1:S.mult);
+  if(S.edit!==null){ S.darts[S.edit]=t; S.edit=null; }
+  else if(!match.finished) S.darts.push(t);
+  S.mult=1; rebuild(); render();
+}
+function undo(){ if(S.darts.length){S.darts.pop();S.edit=null;S.saved=false;rebuild();render();} }
+
+function chips(label,key,values,text=v=>v){
+  return `<div class="grp"><label>${label}</label><div class="chips">${values.map(v=>
+    `<button class="${S.setup[key]===v?'on':''}" data-set="${key}" data-v="${esc(v)}">${esc(text(v))}</button>`).join('')}</div></div>`;
+}
+function viewHome(){
+  return `<header><h1>🎯 Dart Scorer</h1></header><div class="menu">
+  <button data-go="setup"><span class="ic">👥</span><span><b>Neues Spiel</b><small>Lokal an einer Scheibe</small></span></button>
+  <button data-go="stats"><span class="ic">📊</span><span><b>Statistiken</b><small>Average, Checkout, 180er</small></span></button>
+  <button data-go="rules"><span class="ic">📖</span><span><b>Regeln</b><small>Kurzfassung aller Spiele</small></span></button></div>
+  ${S.screen==='home'&&match&&!match.finished?`<div class="menu"><button data-go="game" class="pri">▶ Laufendes Spiel fortsetzen</button></div>`:''}`;
+}
+function viewSetup(){
+  const s=S.setup;
+  const x=s.mode==='x01';
+  return `<header><button data-go="home">←</button><h1>Neues Spiel</h1></header><div class="pad">
+  <div class="grp"><label>Modus</label><div class="chips">${Object.entries(MODES).map(([k,v])=>
+    `<button class="${s.mode===k?'on':''}" data-set="mode" data-v="${k}">${v}</button>`).join('')}</div></div>
+  ${x?chips('Punkte','startScore',[301,501,701])+chips('Einstieg','inRule',['single','double'],v=>v==='single'?'Single In':'Double In')
+     +chips('Ausstieg','outRule',['single','double','master'],v=>({single:'Single Out',double:'Double Out',master:'Master Out'}[v]))
+     +chips('Legs zum Sieg','legs',[1,2,3,5]):''}
+  ${s.mode==='killer'?chips('Leben','lives',[3,5]):''}
+  <div class="grp"><label>Spieler</label>${s.names.map((n,i)=>`<div class="prow"><input type="text" id="name${i}" data-name="${i}" maxlength="20" value="${esc(n)}" aria-label="Spieler ${i+1}">
+    ${s.names.length>1?`<button data-del="${i}" aria-label="Entfernen">✕</button>`:''}</div>`).join('')}
+    ${s.names.length<8?`<button data-add>＋ Spieler hinzufügen</button>`:''}</div>
+  ${S.flash?`<div class="msg">${esc(S.flash)}</div>`:''}
+  <button class="pri" data-start style="padding:18px;font-size:20px">Start</button></div>`;
+}
+function detail(p){
+  const c=match.c;
+  if(c.mode==='x01'){const avg=p.st.darts?3*p.st.points/p.st.darts:0;return `Ø ${avg.toFixed(1)}${c.legs>1?` · Legs ${p.legsWon}`:''}`}
+  if(c.mode==='cricket') return CRICKET.map(n=>`${n===25?'B':n}:${['–','/','X','Ⓧ'][p.marks[n]]}`).join('  ');
+  if(c.mode==='killer') return `Zahl ${p.number} · ${'♥'.repeat(p.lives)}${p.killer?' · KILLER':''}`;
+  return '';
+}
+function big(p){
+  switch(match.c.mode){
+    case 'clock': return p.progress>20?'✓':p.progress===20?'Bull':String(p.progress+1);
+    case 'killer': return String(p.lives);
+    default: return String(p.score);
+  }
+}
+function viewGame(){
+  const m=match, shown=m.turn.length?m.turn:m.lastTurn, from=S.darts.length-shown.length;
+  const active=!m.finished;
+  const keys=[];
+  for(let r=0;r<4;r++){ let row=''; for(let n=r*5+1;n<=r*5+5;n++) row+=`<button data-hit="${n}" ${active||S.edit!==null?'':'disabled'}>${n}</button>`; keys.push(row); }
+  return `<header><button data-go="home" aria-label="Menü">←</button><h1>${MODES[m.c.mode]}${m.c.mode==='x01'?` · ${m.c.startScore}`:''}</h1></header>
+  <div class="players">${m.players.map((p,i)=>`<div class="pl ${i===m.current&&!m.finished?'cur':''}"><div class="n"><b>${esc(p.name)}</b><span>${esc(detail(p))}</span></div><div class="big">${big(p)}</div></div>`).join('')}</div>
+  <div class="info">
+    ${m.finished?`<div class="win">🏆 ${esc(m.winners.map(i=>m.players[i].name).join(' & '))} gewinnt!</div>`
+      :`<div class="target">${esc(m.target)}</div>`}
+    <div class="msg">${esc(m.message)}</div>
+    <div class="turn">${shown.length?`<span class="lbl">${m.turn.length?'Aufnahme':'Letzte'}:</span>`:''}${shown.map((t,i)=>
+      `<button data-edit="${from+i}" class="${S.edit===from+i?'edit':''}" title="Antippen zum Korrigieren">${label(t)}</button>`).join('')}</div>
+    ${S.edit!==null?`<div class="hint">Wurf korrigieren: neuen Wert unten antippen · <a href="#" data-canceledit style="color:var(--gold)">abbrechen</a></div>`:''}
+  </div>
+  ${m.finished&&S.edit===null?`<div class="pad"><button class="pri" data-finish style="padding:16px">Speichern &amp; zum Menü</button></div>`:''}
+  <div class="keys">
+    <div class="mult">${[1,2,3].map(k=>`<button data-m="${k}" class="${S.mult===k?'on':''}">${['','Single','Double','Triple'][k]}</button>`).join('')}</div>
+    <div class="grid">${keys.join('')}</div>
+    <div class="last">
+      <button data-hit="25" ${(active||S.edit!==null)&&S.mult<3?'':'disabled'}>${S.mult===2?'Bull':'25'}</button>
+      <button data-hit="0" ${active||S.edit!==null?'':'disabled'}>Daneben</button>
+      <button data-undo ${S.darts.length?'':'disabled'}>↶ Zurück</button>
+    </div></div>`;
+}
+function viewStats(){
+  const all=summarize(Store.load()), f=v=>v.toFixed(1), names=Object.keys(all);
+  return `<header><button data-go="home">←</button><h1>Statistiken</h1></header>
+  ${names.length?names.map(n=>{const s=all[n];return `<details class="card" ${names.length===1?'open':''}><summary>${esc(n)}<small>${s.games} Spiele · ${f(s.winRate)} % Siege</small></summary>
+    ${[['3-Dart-Average (01er)',f(s.avg)],['Erste 9 Darts',f(s.first9)],['Checkout-Quote',f(s.coRate)+' %'],['Höchstes Finish',s.hi],
+       ['100+ / 140+ / 180',`${s.s100} / ${s.s140} / ${s.s180}`],['Cricket: Marks pro Runde',f(s.mpr)]].map(([a,b])=>`<div class="r"><span>${a}</span><b>${b}</b></div>`).join('')}</details>`}).join('')
+    :'<div class="empty">Noch keine beendeten Spiele.</div>'}
+  ${names.length?`<div class="pad">${S.resetAsk?`<div class="hint">Wirklich alle Statistiken auf diesem Gerät löschen?</div><div class="prow"><button class="danger" data-reset-yes>Ja, löschen</button><button data-reset-no>Abbrechen</button></div>`
+    :`<button data-reset>Statistiken löschen</button>`}</div>`:''}
+  <div class="pad hint">Die Statistiken liegen nur in diesem Browser.</div>`;
+}
+function viewRules(){
+  return `<header><button data-go="home">←</button><h1>Regeln</h1></header><ul class="regeln">
+  <li><b>01er:</b> von 301/501/701 auf genau 0. Double In: erst ab einem Double zählt es. Double Out: letzter Pfeil Double. Master Out: Double oder Triple. Überworfen (unter 0, oder Rest 1 bei Double/Master Out) = Aufnahme verfällt.</li>
+  <li><b>Cricket:</b> 20–15 und Bull je dreimal treffen. Weitere Treffer punkten, solange ein Gegner die Zahl noch offen hat. Gewonnen hat, wer alles geschlossen hat und mindestens gleich viele Punkte hat.</li>
+  <li><b>Around the Clock:</b> 1 bis 20, dann Bull, in dieser Reihenfolge.</li>
+  <li><b>Shanghai:</b> 7 Runden; in Runde n zählt nur die Zahl n. Single, Double und Triple in einer Aufnahme gewinnt sofort, sonst die meisten Punkte.</li>
+  <li><b>Killer:</b> Erst das eigene Double treffen, dann gegnerische Doubles: jeder Treffer kostet ein Leben. Das eigene Double ist als Killer wirkungslos. Letzter Überlebender gewinnt.</li>
+  <li><b>Hammer-Cricket:</b> 8 Runden: 20–15 und zwei Zufallsziele (12, 13, 14 oder Bull). Pfeil 1/2/3 zählt 1×/2×/3× (letzte Runde 1×/3×/5×), multipliziert mit dem Feldwert. Dreimal daneben kostet das Dreifache der Zielzahl.</li></ul>`;
+}
+function render(){
+  let h; switch(S.screen){case 'setup':h=viewSetup();break;case 'stats':h=viewStats();break;case 'rules':h=viewRules();break;
+    case 'game': h=match?viewGame():viewHome();break; default:h=viewHome();}
+  const focus=document.activeElement&&document.activeElement.id, pos=document.activeElement?.selectionStart;
+  $app.innerHTML=h;
+  if(focus){const e=document.getElementById(focus); if(e){e.focus(); try{e.setSelectionRange(pos,pos)}catch{}}}
+  persist();
+}
+$app.addEventListener('click',e=>{
+  const b=e.target.closest('[data-go],[data-set],[data-add],[data-del],[data-start],[data-hit],[data-m],[data-undo],[data-edit],[data-finish],[data-canceledit],[data-reset],[data-reset-yes],[data-reset-no]');
+  if(!b) return; const d=b.dataset;
+  if('canceledit' in d){e.preventDefault();S.edit=null;render();return}
+  if('go' in d){S.flash='';if(d.go==='game'){S.screen='game';render()}else go(d.go);return}
+  if('set' in d){const k=d.set,cur=S.setup[k];S.setup[k]=typeof cur==='number'?Number(d.v):d.v;render();return}
+  if('add' in d){S.setup.names.push(`Spieler ${S.setup.names.length+1}`);render();return}
+  if('del' in d){S.setup.names.splice(+d.del,1);render();return}
+  if('start' in d){startGame();return}
+  if('hit' in d){hit(+d.hit);return}
+  if('m' in d){S.mult=+d.m;render();return}
+  if('undo' in d){undo();return}
+  if('edit' in d){const i=+d.edit;S.edit=S.edit===i?null:i;render();return}
+  if('finish' in d){go('home');return}
+  if('reset' in d){S.resetAsk=true;render();return}
+  if('resetNo' in d){S.resetAsk=false;render();return}
+  if('resetYes' in d){Store.clear();S.resetAsk=false;render();return}
+});
+$app.addEventListener('input',e=>{ if(e.target.dataset.name!==undefined) S.setup.names[+e.target.dataset.name]=e.target.value; });
+
+function start(data){
+  if(data&&data.setup){S.setup=data.setup;S.config=data.config||null;S.darts=data.darts||[];S.screen=data.screen||'home';rebuild();}
+  render();
+}
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+
+/* Selbsttest: ?test im URL-Hash ausführen -> Ergebnis in der Konsole */
+if(location.hash==='#selftest'){
+  const cfg=(mode,o={})=>({mode,players:['A','B'],startScore:501,inRule:'single',outRule:'double',legs:1,lives:3,killerNumbers:[1,2],hammerTargets:[20,19,18,17,16,15,12,25],...o});
+  const t20=T(20,3),tests={
+    nineDart:()=>{const m=new Match(cfg('x01',{players:['A']}),[t20,t20,t20,t20,t20,t20,t20,T(19,3),T(12,2)]);return m.finished&&m.player.st.s180===2&&m.player.st.hiCo===141},
+    doubleIn:()=>new Match(cfg('x01',{inRule:'double'}),[t20,T(10,2),T(20)]).players[0].score===461,
+    masterOut:()=>new Match(cfg('x01',{startScore:120,outRule:'master',players:['A']}),[t20,t20]).finished,
+    doubleOutBust:()=>{const m=new Match(cfg('x01',{startScore:120,players:['A']}),[t20,t20]);return !m.finished&&m.players[0].score===120},
+    killerSelf:()=>{const m=new Match(cfg('killer'),[T(1,2),T(1,2),T(1,2)]);return m.players[0].lives===3},
+    hammer:()=>{const m=new Match(cfg('hammer'),[T(20),T(20),T(20),T(0),T(0),T(0)]);return m.players[0].score===120&&m.players[1].score===-60},
+    hammerTargets:()=>{for(let i=0;i<200;i++){const t=makeConfig({mode:'hammer',players:['A','B']}).hammerTargets;if(new Set(t).size!==8||!t.slice(6).every(x=>[12,13,14,25].includes(x)))return false}return true},
+  };
+  console.log('SELFTEST',Object.entries(tests).map(([k,f])=>k+':'+(f()?'ok':'FAIL')).join(' '));
+}
+</script>
+</body>
+</html>
