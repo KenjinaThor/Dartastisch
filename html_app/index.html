@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Dart Scorer</title>
-<meta name="claude:search" content="Dart-Zähler im Browser: 301/501/701 mit Single/Double In und Single/Double/Master Out, Cricket, Around the Clock, Shanghai, Killer und Hammer-Cricket. Große Tasten für die Eingabe am Board, einzelne Würfe lassen sich korrigieren, Statistiken wie Average, Checkout-Quote und 180er. Dunkles, deutsches Oberflächendesign wie ein Scoreboard-App.">
+<meta name="claude:search" content="Dart-Zähler im Browser: 01er (101 bis 1501) mit Single/Double In, Single/Double/Master Out, Legs und Sätzen, Cricket-Varianten, Around the Clock, Shanghai, Killer, Hammer-Cricket, Catch 40 und Bermuda, mit DartBot und Finish-Vorschlägen. Große Tasten für die Eingabe am Board, einzelne Würfe lassen sich korrigieren, Statistiken wie Average, Checkout-Quote und 180er. Dunkles, deutsches Oberflächendesign wie ein Scoreboard-App.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
 :root{--bg:#0f1512;--card:#1a241f;--card2:#243229;--fg:#eef3ef;--mut:#93a69a;--acc:#2fbf71;--accfg:#06210f;--warn:#ff6b5e;--gold:#f2c14e}
@@ -41,6 +41,7 @@ input[type=text]{width:100%;font:inherit;color:var(--fg);background:var(--card);
 .turn button{padding:8px 14px;min-width:64px;font-weight:700;background:var(--card2)}
 .turn button.edit{outline:3px solid var(--gold)}
 .turn .lbl{color:var(--mut);align-self:center;font-size:13px}
+.hint2{color:var(--acc);font-weight:600;min-height:1.3em}.botname{flex:1;display:flex;align-items:center;padding:0 12px;background:var(--card);border-radius:12px;color:var(--gold)}
 .win{font-size:22px;font-weight:800;color:var(--gold)}
 .keys{margin-top:auto;padding:6px 8px 10px;display:grid;gap:6px}
 .mult{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
@@ -67,7 +68,12 @@ input[type=text]{width:100%;font:inherit;color:var(--fg);background:var(--card);
 'use strict';
 /* ============ Spiellogik (getrennt von der Oberfläche) ============ */
 const CRICKET = [20,19,18,17,16,15,25];
-const MODES = {x01:'01er',cricket:'Cricket',clock:'Around the Clock',shanghai:'Shanghai',killer:'Killer',hammer:'Hammer-Cricket'};
+const MODES = {x01:'01er',cricket:'Cricket',clock:'Around the Clock',shanghai:'Shanghai',killer:'Killer',hammer:'Hammer-Cricket',catch40:'Catch 40',bermuda:'Bermuda'};
+const CRICKET_VARIANTS = {standard:'Standard',cut:'Cut-Throat',noscore:'No Score',tactic:'Tactic',random:'Random'};
+const BERMUDA = [12,13,14,'D',15,16,17,'T',18,19,20,25];
+const BOT_MODES = ['x01','cricket'];
+const LEVELS = [{n:'Anfänger',a:.18},{n:'Hobby',a:.3},{n:'Fortgeschritten',a:.42},{n:'Profi',a:.55},{n:'Weltklasse',a:.7}];
+const BOARD = [20,1,18,4,13,6,10,15,2,17,3,19,7,16,8,11,14,9,12,5];
 const T = (b,m=1)=>({b,m});                       // Pfeil: b = 0 (daneben), 1..20, 25 (Bull); m = 1..3
 const val = t => t.b*t.m;
 const isDouble = t => t.m===2;
@@ -75,20 +81,70 @@ function label(t){ if(t.b===0) return 'Daneben'; if(t.b===25) return t.m===2?'Bu
 
 function shuffle(a,rnd){ for(let i=a.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a; }
 function makeConfig(o,rnd=Math.random){
-  const players=o.players;
+  const players=o.players, variant=o.cricketVariant||'standard';
   const nums=shuffle(Array.from({length:20},(_,i)=>i+1),rnd).slice(0,players.length);
   // Hammer: 20..15 plus 2 verschiedene Zufallsziele aus 12..14 oder Bull (keine Wiederholung)
   const wild=shuffle([12,13,14,25],rnd).slice(0,2);
-  return {mode:o.mode,players,startScore:o.startScore||501,inRule:o.inRule||'single',outRule:o.outRule||'double',
-          legs:o.legs||1,lives:o.lives||3,killerNumbers:nums,hammerTargets:[20,19,18,17,16,15,...wild]};
+  let cn=CRICKET;
+  if(variant==='tactic') cn=[20,19,18,17,16,15,14,13,12,11,10,25];
+  if(variant==='random') cn=[...shuffle(Array.from({length:20},(_,i)=>i+1),rnd).slice(0,6).sort((x,y)=>y-x),25];
+  return {mode:o.mode,players,bots:o.bots||players.map(()=>0),startScore:o.startScore||501,inRule:o.inRule||'single',outRule:o.outRule||'double',
+          legs:o.legs||1,sets:o.sets||1,lives:o.lives||3,killerNumbers:nums,hammerTargets:[20,19,18,17,16,15,...wild],
+          cricketVariant:variant,cricketNums:cn};
+}
+
+/* Checkout-Weg: kürzester Weg mit höchsten Feldern zuerst (z. B. 170 = T20 T20 Bull) */
+const ORDER=[]; for(const m of [3,2,1]) for(let b=20;b>=1;b--) ORDER.push(T(b,m)); ORDER.push(T(25,2),T(25,1));
+const validLast=(t,out)=>out==='single'||(out==='double'?t.m===2:t.m>=2);
+function _path(rest,d,out){
+  if(d===1){ for(const t of ORDER) if(val(t)===rest&&validLast(t,out)) return [t]; return null; }
+  const min=out==='single'?1:2;
+  for(const t of ORDER){ const r=rest-val(t); if(r<min) continue; const sub=_path(r,d-1,out); if(sub) return [t,...sub]; }
+  return null;
+}
+function checkoutPath(rest,darts,out){
+  if(rest<=0||rest>180||darts<1) return null;
+  for(let d=1;d<=darts;d++){ const p=_path(rest,d,out); if(p) return p; }
+  return null;
+}
+
+/* DartBot: zielt, dann würfelt die Trefferwahrscheinlichkeit der Stufe */
+function botAim(m){
+  const c=m.c,p=m.player;
+  if(c.mode==='x01'){
+    if(!p.isIn&&c.inRule==='double') return T(20,2);
+    const left=3-m.turn.length, rest=p.score;
+    const path=checkoutPath(rest,left,c.outRule);
+    if(path) return path[0];
+    if(rest>=62) return T(20,3);
+    // Setup: eine Single, die einen guten Rest hinterlässt
+    const pref=[32,16,40,24,8,36,20,12,4,28,2];
+    for(const L of pref){ const s=rest-L; if(s>=1&&s<=20) return T(s,1); }
+    return T(Math.max(1,Math.min(20,rest-2)),1);
+  }
+  const nums=m.nums, v=c.cricketVariant;
+  const open=n=>p.marks[n]<3, tgt=n=>n===25?T(25,2):T(n,3);
+  const first=nums.find(open); if(first!==undefined) return tgt(first);
+  if(v!=='noscore'){ const sc=nums.find(n=>m.players.some(o=>o!==p&&o.marks[n]<3)); if(sc!==undefined) return tgt(sc); }
+  return T(20,3);
+}
+function botThrow(aim,lvl,rnd=Math.random){
+  const a=LEVELS[lvl-1].a, bull=aim.b===25;
+  const pe=bull?(aim.m===2?a*.65:Math.min(.85,a+.3)):aim.m===1?Math.min(.92,a+.4):aim.m===2?a*.8:a;
+  if(rnd()<pe) return aim;
+  const r=rnd(), idx=BOARD.indexOf(aim.b), rndN=()=>1+Math.floor(rnd()*20);
+  if(bull) return r<.6?T(25,1):r<.9?T(rndN()):T(0);
+  if(aim.m>1&&r<.5) return T(aim.b,1);
+  if(r<.8) return T(BOARD[(idx+(rnd()<.5?-1:1)+20)%20],1);
+  return r<.92?T(0):T(rndN());
 }
 
 class Match {
   constructor(config,darts=[]){
-    this.c=config; this.winners=[]; this.throwers=[]; this.turn=[]; this.lastTurn=[]; this.message='';
-    this.current=0; this.round=0; this._starter=0; this._tsScore=0; this._tsIn=false; this._tPts=0; this._tInRound=0; this._sh=new Set();
+    this.c=config; this.nums=config.cricketNums||CRICKET; this.winners=[]; this.throwers=[]; this.turn=[]; this.lastTurn=[]; this.message='';
+    this.current=0; this.round=0; this._starter=0; this._tsScore=0; this._tsIn=false; this._tPts=0; this._tInRound=0; this._sh=new Set(); this._rest=0;
     this.players=config.players.map((name,i)=>{
-      const p={name,score:0,isIn:false,legsWon:0,legDarts:0,marks:Object.fromEntries(CRICKET.map(n=>[n,0])),progress:0,number:0,lives:0,killer:false,
+      const p={name,score:0,isIn:false,legsWon:0,setsWon:0,legDarts:0,marks:Object.fromEntries(this.nums.map(n=>[n,0])),progress:0,number:0,lives:0,killer:false,
         st:{darts:0,points:0,f9Points:0,f9Darts:0,coTries:0,co:0,hiCo:0,s100:0,s140:0,s180:0,marks:0}};
       if(config.mode==='x01') p.score=config.startScore;
       if(config.mode==='killer'){p.number=config.killerNumbers[i];p.lives=config.lives;}
@@ -99,17 +155,24 @@ class Match {
   }
   get finished(){return this.winners.length>0}
   get player(){return this.players[this.current]}
+  botLevel(i){return (this.c.bots&&this.c.bots[i])||0}
   get target(){
     const c=this.c,p=this.player;
     switch(c.mode){
+      case 'cricket': return CRICKET_VARIANTS[c.cricketVariant||'standard']+(c.cricketVariant==='cut'?': wenig Punkte gewinnt':c.cricketVariant==='noscore'?': nur schließen':'');
       case 'shanghai': {const r=Math.min(this.round+1,7);return `Runde ${r}/7: Ziel ${r}`}
       case 'hammer': {const i=Math.min(this.round,c.hammerTargets.length-1),t=c.hammerTargets[i];return `Runde ${i+1}/8: Ziel ${t===25?'Bull':t}`}
       case 'clock': return 'Ziel: '+(p.progress>=20?'Bull':p.progress+1);
       case 'killer': return p.killer?'Du bist Killer: triff gegnerische Doubles':`Triff Double ${p.number}`;
+      case 'catch40': {const r=Math.min(this.round,39);return `Runde ${r+1}/40: ${41+r} auschecken (Rest ${this._rest})`}
+      case 'bermuda': {const r=Math.min(this.round,11),g=BERMUDA[r];return `Runde ${r+1}/12: ${g==='D'?'Beliebiges Double':g==='T'?'Beliebiges Triple':g===25?'Bull':g}`}
       default: return '';
     }
   }
-  _start(){this.turn=[];this._tsScore=this.player.score;this._tsIn=this.player.isIn;this._tPts=0}
+  _start(){
+    this.turn=[];this._tsScore=this.player.score;this._tsIn=this.player.isIn;this._tPts=0;
+    if(this.c.mode==='catch40') this._rest=41+this.round;
+  }
   add(t){
     if(this.finished) return false;
     const p=this.player; this.message=''; this.turn.push(t); this.throwers.push(this.current); p.st.darts++; p.legDarts++;
@@ -121,6 +184,8 @@ class Match {
       case 'shanghai': this._shanghai(p,t);break;
       case 'killer': this._killer(p,t);break;
       case 'hammer': this._hammer(p,t);break;
+      case 'catch40': end=this._catch40(p,t);break;
+      case 'bermuda': this._bermuda(p,t);break;
     }
     if(!this.finished&&(end||this.turn.length===3)) this._end();
     return true;
@@ -155,21 +220,35 @@ class Match {
   }
   _hs(p){ if(this._tPts===180)p.st.s180++; else if(this._tPts>=140)p.st.s140++; else if(this._tPts>=100)p.st.s100++; }
   _winLeg(i){
-    const w=this.players[i]; w.legsWon++;
-    if(w.legsWon>=this.c.legs){this.winners=[i];return}
-    this.message=`${w.name} gewinnt das Leg!`; this.lastTurn=this.turn;
-    for(const p of this.players){p.score=this.c.startScore;p.isIn=false;p.legDarts=0}
+    const w=this.players[i], c=this.c; w.legsWon++;
+    if(w.legsWon>=c.legs){
+      w.setsWon++;
+      if(w.setsWon>=(c.sets||1)){this.winners=[i];return}
+      for(const p of this.players) p.legsWon=0;
+      this.message=`${w.name} gewinnt den Satz!`;
+    } else this.message=`${w.name} gewinnt das Leg!`;
+    this.lastTurn=this.turn;
+    for(const p of this.players){p.score=c.startScore;p.isIn=false;p.legDarts=0}
     this._starter=(this._starter+1)%this.players.length; this.current=this._starter; this._tInRound=0; this.round=0; this._start();
   }
   _cricket(p,t){
-    if(CRICKET.includes(t.b)){
+    const v=this.c.cricketVariant||'standard';
+    if(this.nums.includes(t.b)){
       const before=p.marks[t.b],added=Math.min(3-before,t.m);
       p.marks[t.b]=before+added;
-      const extra=t.m-added, open=this.players.some(o=>o!==p&&o.marks[t.b]<3), sc=open?extra:0;
-      p.score+=sc*t.b; p.st.marks+=added+sc;
+      const extra=t.m-added, opens=this.players.filter(o=>o!==p&&o.marks[t.b]<3);
+      let sc=0;
+      if(v!=='noscore'&&opens.length&&extra>0){
+        sc=extra;
+        if(v==='cut') for(const o of opens) o.score+=extra*t.b; else p.score+=extra*t.b;
+      }
+      p.st.marks+=added+sc;
     }
-    const closed=Object.values(p.marks).every(m=>m>=3);
-    if(closed&&this.players.every(o=>o.score<=p.score)) this.winners=[this.current];
+    if(Object.values(p.marks).every(m=>m>=3)){
+      const others=this.players.filter(o=>o!==p);
+      const ok=v==='noscore'||(v==='cut'?others.every(o=>o.score>=p.score):others.every(o=>o.score<=p.score));
+      if(ok) this.winners=[this.current];
+    }
   }
   _clock(p,t){
     const goal=p.progress>=20?25:p.progress+1;
@@ -199,6 +278,21 @@ class Match {
       p.score-=goal*3; this.message=`${p.name}: Der Hammer fällt! -${goal*3}`;
     }
   }
+  _catch40(p,t){
+    const target=41+this.round;
+    this._rest-=val(t);
+    if(this._rest===0&&isDouble(t)){p.score++;this.message=`${p.name}: ${target} ausgecheckt!`;return true}
+    if(this._rest<=1){this.message=`${p.name}: ${target} nicht geschafft`;return true}
+    return false;
+  }
+  _bermuda(p,t){
+    const goal=BERMUDA[this.round];
+    const hit=d=>goal==='D'?(d.b>0&&d.m===2):goal==='T'?(d.b>0&&d.m===3):d.b===goal;
+    if(hit(t)) p.score+=val(t);
+    if(this.turn.length===3&&!this.turn.some(hit)){
+      p.score=Math.floor(p.score/2); this.message=`${p.name}: Kein Treffer, Punkte halbiert!`;
+    }
+  }
   _end(){
     if(this.c.mode==='x01') this._hs(this.player);
     this.lastTurn=this.turn; this._tInRound++;
@@ -207,7 +301,7 @@ class Match {
     const active=this.c.mode==='killer'?this.players.filter(p=>p.lives>0).length:this.players.length;
     if(this._tInRound>=active){
       this._tInRound=0; this.round++;
-      const limit=this.c.mode==='shanghai'?7:this.c.mode==='hammer'?this.c.hammerTargets.length:null;
+      const limit={shanghai:7,hammer:this.c.hammerTargets.length,catch40:40,bermuda:12}[this.c.mode]??null;
       if(limit!==null&&this.round>=limit){
         const best=Math.max(...this.players.map(p=>p.score));
         this.winners=this.players.map((p,i)=>p.score===best?i:-1).filter(i=>i>=0); return;
@@ -247,62 +341,94 @@ const Store={
 /* ============ Oberfläche ============ */
 const $app=document.getElementById('app');
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-let S={screen:'home',setup:{mode:'x01',startScore:501,inRule:'single',outRule:'double',legs:1,lives:3,names:['Spieler 1','Spieler 2']},
-       config:null,darts:[],mult:1,edit:null,saved:false,resetAsk:false};
-let match=null;
+const defaultSetup=()=>({mode:'x01',startScore:501,inRule:'single',outRule:'double',legs:1,sets:1,lives:3,cricketVariant:'standard',names:['Spieler 1','Spieler 2'],bots:[0,0]});
+let S={screen:'home',setup:defaultSetup(),config:null,darts:[],mult:1,edit:null,saved:false,resetAsk:false,flash:''};
+let match=null, botTimer=null;
 function rebuild(){ match=S.config?new Match(S.config,S.darts):null; }
 function persist(){ try{window.claude?.hot?.snapshot(()=>({screen:S.screen,setup:S.setup,config:S.config,darts:S.darts}))}catch{} }
-function go(screen){ if(S.screen==='game') saveIfDone(); S.screen=screen; S.edit=null; render(); }
+function go(screen){ if(S.screen==='game') saveIfDone(); S.screen=screen; S.edit=null; S.flash=''; render(); }
 function saveIfDone(){
-  if(match&&match.finished&&!S.saved){ S.saved=true; Store.add(match.players.map((_,i)=>recordOf(match,i))); }
+  if(match&&match.finished&&!S.saved){
+    S.saved=true;
+    Store.add(match.players.map((_,i)=>i).filter(i=>!match.botLevel(i)).map(i=>recordOf(match,i)));
+  }
 }
 function startGame(){
-  const s=S.setup;
-  const names=s.names.map((n,i)=>n.trim()||`Spieler ${i+1}`);
+  const s=S.setup, botsOk=BOT_MODES.includes(s.mode);
+  const used={};
+  const names=s.names.map((n,i)=>{
+    const L=botsOk?s.bots[i]:0;
+    if(!L) return n.trim()||`Spieler ${i+1}`;
+    const base=`🤖 ${LEVELS[L-1].n}`; used[base]=(used[base]||0)+1; return used[base]>1?`${base} ${used[base]}`:base;
+  });
   if(s.mode==='killer'&&names.length<2){ S.flash='Killer braucht mindestens 2 Spieler'; render(); return; }
-  S.config=makeConfig({mode:s.mode,players:names,startScore:s.startScore,inRule:s.inRule,outRule:s.outRule,legs:s.legs,lives:s.lives});
-  S.darts=[];S.mult=1;S.edit=null;S.saved=false;S.screen='game';rebuild();render();
+  S.config=makeConfig({mode:s.mode,players:names,bots:s.names.map((_,i)=>botsOk?s.bots[i]:0),startScore:s.startScore,inRule:s.inRule,outRule:s.outRule,
+    legs:s.legs,sets:s.sets,lives:s.lives,cricketVariant:s.cricketVariant});
+  S.darts=[];S.mult=1;S.edit=null;S.saved=false;S.flash='';S.screen='game';rebuild();render();
 }
+const isBotTurn=()=>match&&!match.finished&&match.botLevel(match.current)>0;
 function hit(b){
+  if(isBotTurn()&&S.edit===null) return;
   const t=T(b,b===0?1:S.mult);
   if(S.edit!==null){ S.darts[S.edit]=t; S.edit=null; }
   else if(!match.finished) S.darts.push(t);
   S.mult=1; rebuild(); render();
 }
-function undo(){ if(S.darts.length){S.darts.pop();S.edit=null;S.saved=false;rebuild();render();} }
+function undo(){
+  if(!S.darts.length) return;
+  clearTimeout(botTimer);
+  // Bot-Würfe werden mit zurückgenommen, bis ein menschlicher Wurf weg ist
+  while(S.darts.length){ const who=match.throwers[S.darts.length-1]; S.darts.pop(); if(!match.botLevel(who)) break; }
+  S.edit=null;S.saved=false;rebuild();render();
+}
+function scheduleBot(){
+  clearTimeout(botTimer);
+  if(S.screen==='game'&&isBotTurn()&&S.edit===null) botTimer=setTimeout(()=>{
+    if(!isBotTurn()) return;
+    const t=botThrow(botAim(match),match.botLevel(match.current));
+    S.darts.push(t); rebuild(); render();
+  },850);
+}
 
 function chips(label,key,values,text=v=>v){
   return `<div class="grp"><label>${label}</label><div class="chips">${values.map(v=>
     `<button class="${S.setup[key]===v?'on':''}" data-set="${key}" data-v="${esc(v)}">${esc(text(v))}</button>`).join('')}</div></div>`;
 }
 function viewHome(){
+  const running=match&&!match.finished;
   return `<header><h1>🎯 Dart Scorer</h1></header><div class="menu">
-  <button data-go="setup"><span class="ic">👥</span><span><b>Neues Spiel</b><small>Lokal an einer Scheibe</small></span></button>
+  ${running?`<button data-go="game" class="pri"><span class="ic">▶</span><span><b>Laufendes Spiel fortsetzen</b><small style="color:#0b3a1d">${MODES[match.c.mode]}</small></span></button>`:''}
+  <button data-go="setup"><span class="ic">👥</span><span><b>Neues Spiel</b><small>Lokal oder gegen den DartBot</small></span></button>
   <button data-go="stats"><span class="ic">📊</span><span><b>Statistiken</b><small>Average, Checkout, 180er</small></span></button>
-  <button data-go="rules"><span class="ic">📖</span><span><b>Regeln</b><small>Kurzfassung aller Spiele</small></span></button></div>
-  ${S.screen==='home'&&match&&!match.finished?`<div class="menu"><button data-go="game" class="pri">▶ Laufendes Spiel fortsetzen</button></div>`:''}`;
+  <button data-go="rules"><span class="ic">📖</span><span><b>Regeln</b><small>Kurzfassung aller Spiele</small></span></button></div>`;
 }
 function viewSetup(){
-  const s=S.setup;
-  const x=s.mode==='x01';
+  const s=S.setup, x=s.mode==='x01', botsOk=BOT_MODES.includes(s.mode);
   return `<header><button data-go="home">←</button><h1>Neues Spiel</h1></header><div class="pad">
   <div class="grp"><label>Modus</label><div class="chips">${Object.entries(MODES).map(([k,v])=>
     `<button class="${s.mode===k?'on':''}" data-set="mode" data-v="${k}">${v}</button>`).join('')}</div></div>
-  ${x?chips('Punkte','startScore',[301,501,701])+chips('Einstieg','inRule',['single','double'],v=>v==='single'?'Single In':'Double In')
+  ${x?chips('Punkte','startScore',[101,201,301,501,701,901,1001,1501])+chips('Einstieg','inRule',['single','double'],v=>v==='single'?'Single In':'Double In')
      +chips('Ausstieg','outRule',['single','double','master'],v=>({single:'Single Out',double:'Double Out',master:'Master Out'}[v]))
-     +chips('Legs zum Sieg','legs',[1,2,3,5]):''}
+     +chips('Legs pro Satz','legs',[1,2,3,5])+chips('Sätze zum Sieg','sets',[1,2,3,5]):''}
+  ${s.mode==='cricket'?chips('Variante','cricketVariant',Object.keys(CRICKET_VARIANTS),v=>CRICKET_VARIANTS[v]):''}
   ${s.mode==='killer'?chips('Leben','lives',[3,5]):''}
-  <div class="grp"><label>Spieler</label>${s.names.map((n,i)=>`<div class="prow"><input type="text" id="name${i}" data-name="${i}" maxlength="20" value="${esc(n)}" aria-label="Spieler ${i+1}">
-    ${s.names.length>1?`<button data-del="${i}" aria-label="Entfernen">✕</button>`:''}</div>`).join('')}
-    ${s.names.length<8?`<button data-add>＋ Spieler hinzufügen</button>`:''}</div>
+  <div class="grp"><label>Spieler (bis 6)</label>${s.names.map((n,i)=>{
+    const L=botsOk?s.bots[i]:0;
+    return `<div class="prow">${L?`<div class="botname">🤖 ${LEVELS[L-1].n}</div>`:`<input type="text" id="name${i}" data-name="${i}" maxlength="20" value="${esc(n)}" aria-label="Spieler ${i+1}">`}
+    ${botsOk?`<button data-bot="${i}" title="Mensch oder DartBot-Stufe wechseln">${L?'Stufe '+L:'👤'}</button>`:''}
+    ${s.names.length>1?`<button data-del="${i}" aria-label="Entfernen">✕</button>`:''}</div>`}).join('')}
+    ${s.names.length<6?`<button data-add>＋ Spieler hinzufügen</button>`:''}
+    ${botsOk?`<div class="hint" style="margin-top:6px">Mit 👤 wechselst du zwischen Mensch und DartBot (Stufe 1 Anfänger bis 5 Weltklasse).</div>`:`<div class="hint" style="margin-top:6px">DartBot gibt es für 01er und Cricket.</div>`}</div>
   ${S.flash?`<div class="msg">${esc(S.flash)}</div>`:''}
   <button class="pri" data-start style="padding:18px;font-size:20px">Start</button></div>`;
 }
 function detail(p){
   const c=match.c;
-  if(c.mode==='x01'){const avg=p.st.darts?3*p.st.points/p.st.darts:0;return `Ø ${avg.toFixed(1)}${c.legs>1?` · Legs ${p.legsWon}`:''}`}
-  if(c.mode==='cricket') return CRICKET.map(n=>`${n===25?'B':n}:${['–','/','X','Ⓧ'][p.marks[n]]}`).join('  ');
+  if(c.mode==='x01'){const avg=p.st.darts?3*p.st.points/p.st.darts:0;
+    return `Ø ${avg.toFixed(1)}${(c.sets||1)>1?` · Sätze ${p.setsWon} · Legs ${p.legsWon}`:c.legs>1?` · Legs ${p.legsWon}`:''}`}
+  if(c.mode==='cricket') return match.nums.map(n=>`${n===25?'B':n}:${['–','/','X','Ⓧ'][p.marks[n]]}`).join('  ');
   if(c.mode==='killer') return `Zahl ${p.number} · ${'♥'.repeat(p.lives)}${p.killer?' · KILLER':''}`;
+  if(c.mode==='catch40') return 'Ausgecheckt';
   return '';
 }
 function big(p){
@@ -312,17 +438,23 @@ function big(p){
     default: return String(p.score);
   }
 }
+function hint(){
+  const m=match,p=m.player;
+  if(m.c.mode!=='x01'||(!p.isIn&&m.c.inRule==='double')) return '';
+  const path=checkoutPath(p.score,3-m.turn.length,m.c.outRule);
+  return path?`Finish: ${path.map(label).join(' · ')}`:'';
+}
 function viewGame(){
   const m=match, shown=m.turn.length?m.turn:m.lastTurn, from=S.darts.length-shown.length;
-  const active=!m.finished;
+  const bot=isBotTurn(), canKey=(!m.finished&&!bot)||S.edit!==null;
   const keys=[];
-  for(let r=0;r<4;r++){ let row=''; for(let n=r*5+1;n<=r*5+5;n++) row+=`<button data-hit="${n}" ${active||S.edit!==null?'':'disabled'}>${n}</button>`; keys.push(row); }
+  for(let r=0;r<4;r++){ let row=''; for(let n=r*5+1;n<=r*5+5;n++) row+=`<button data-hit="${n}" ${canKey?'':'disabled'}>${n}</button>`; keys.push(row); }
   return `<header><button data-go="home" aria-label="Menü">←</button><h1>${MODES[m.c.mode]}${m.c.mode==='x01'?` · ${m.c.startScore}`:''}</h1></header>
   <div class="players">${m.players.map((p,i)=>`<div class="pl ${i===m.current&&!m.finished?'cur':''}"><div class="n"><b>${esc(p.name)}</b><span>${esc(detail(p))}</span></div><div class="big">${big(p)}</div></div>`).join('')}</div>
   <div class="info">
     ${m.finished?`<div class="win">🏆 ${esc(m.winners.map(i=>m.players[i].name).join(' & '))} gewinnt!</div>`
-      :`<div class="target">${esc(m.target)}</div>`}
-    <div class="msg">${esc(m.message)}</div>
+      :`<div class="target">${esc(m.target)}</div><div class="hint2">${esc(hint())}</div>`}
+    <div class="msg">${bot?`${esc(m.player.name)} wirft …`:esc(m.message)}</div>
     <div class="turn">${shown.length?`<span class="lbl">${m.turn.length?'Aufnahme':'Letzte'}:</span>`:''}${shown.map((t,i)=>
       `<button data-edit="${from+i}" class="${S.edit===from+i?'edit':''}" title="Antippen zum Korrigieren">${label(t)}</button>`).join('')}</div>
     ${S.edit!==null?`<div class="hint">Wurf korrigieren: neuen Wert unten antippen · <a href="#" data-canceledit style="color:var(--gold)">abbrechen</a></div>`:''}
@@ -332,8 +464,8 @@ function viewGame(){
     <div class="mult">${[1,2,3].map(k=>`<button data-m="${k}" class="${S.mult===k?'on':''}">${['','Single','Double','Triple'][k]}</button>`).join('')}</div>
     <div class="grid">${keys.join('')}</div>
     <div class="last">
-      <button data-hit="25" ${(active||S.edit!==null)&&S.mult<3?'':'disabled'}>${S.mult===2?'Bull':'25'}</button>
-      <button data-hit="0" ${active||S.edit!==null?'':'disabled'}>Daneben</button>
+      <button data-hit="25" ${canKey&&S.mult<3?'':'disabled'}>${S.mult===2?'Bull':'25'}</button>
+      <button data-hit="0" ${canKey?'':'disabled'}>Daneben</button>
       <button data-undo ${S.darts.length?'':'disabled'}>↶ Zurück</button>
     </div></div>`;
 }
@@ -346,16 +478,19 @@ function viewStats(){
     :'<div class="empty">Noch keine beendeten Spiele.</div>'}
   ${names.length?`<div class="pad">${S.resetAsk?`<div class="hint">Wirklich alle Statistiken auf diesem Gerät löschen?</div><div class="prow"><button class="danger" data-reset-yes>Ja, löschen</button><button data-reset-no>Abbrechen</button></div>`
     :`<button data-reset>Statistiken löschen</button>`}</div>`:''}
-  <div class="pad hint">Die Statistiken liegen nur in diesem Browser.</div>`;
+  <div class="pad hint">Die Statistiken liegen nur in diesem Browser. Spiele gegen den DartBot zählen nicht mit.</div>`;
 }
 function viewRules(){
   return `<header><button data-go="home">←</button><h1>Regeln</h1></header><ul class="regeln">
-  <li><b>01er:</b> von 301/501/701 auf genau 0. Double In: erst ab einem Double zählt es. Double Out: letzter Pfeil Double. Master Out: Double oder Triple. Überworfen (unter 0, oder Rest 1 bei Double/Master Out) = Aufnahme verfällt.</li>
-  <li><b>Cricket:</b> 20–15 und Bull je dreimal treffen. Weitere Treffer punkten, solange ein Gegner die Zahl noch offen hat. Gewonnen hat, wer alles geschlossen hat und mindestens gleich viele Punkte hat.</li>
+  <li><b>01er:</b> von 101 bis 1501 auf genau 0. Double In: erst ab einem Double zählt es. Double Out: letzter Pfeil Double. Master Out: Double oder Triple. Überworfen (unter 0, oder Rest 1 bei Double/Master Out) = Aufnahme verfällt. Legs pro Satz und Sätze zum Sieg sind einstellbar. Unter 170 Rest zeigt die App einen Finish-Vorschlag.</li>
+  <li><b>Cricket:</b> Zahlen je dreimal treffen. Standard: weitere Treffer punkten, solange ein Gegner die Zahl offen hat; gewonnen hat, wer alles geschlossen hat und mindestens gleich viele Punkte hat. <b>Cut-Throat:</b> die Punkte gehen an die Gegner, die Zahl offen haben, wer am wenigsten hat gewinnt. <b>No Score:</b> nur schließen. <b>Tactic:</b> 20 bis 10 und Bull. <b>Random:</b> sechs Zufallszahlen und Bull.</li>
   <li><b>Around the Clock:</b> 1 bis 20, dann Bull, in dieser Reihenfolge.</li>
   <li><b>Shanghai:</b> 7 Runden; in Runde n zählt nur die Zahl n. Single, Double und Triple in einer Aufnahme gewinnt sofort, sonst die meisten Punkte.</li>
   <li><b>Killer:</b> Erst das eigene Double treffen, dann gegnerische Doubles: jeder Treffer kostet ein Leben. Das eigene Double ist als Killer wirkungslos. Letzter Überlebender gewinnt.</li>
-  <li><b>Hammer-Cricket:</b> 8 Runden: 20–15 und zwei Zufallsziele (12, 13, 14 oder Bull). Pfeil 1/2/3 zählt 1×/2×/3× (letzte Runde 1×/3×/5×), multipliziert mit dem Feldwert. Dreimal daneben kostet das Dreifache der Zielzahl.</li></ul>`;
+  <li><b>Hammer-Cricket:</b> 8 Runden: 20–15 und zwei Zufallsziele (12, 13, 14 oder Bull). Pfeil 1/2/3 zählt 1×/2×/3× (letzte Runde 1×/3×/5×), multipliziert mit dem Feldwert. Dreimal daneben kostet das Dreifache der Zielzahl.</li>
+  <li><b>Catch 40:</b> 40 Runden, Ziel 41 bis 80. Pro Runde drei Pfeile, mit Double auschecken. Wer die meisten schafft, gewinnt.</li>
+  <li><b>Bermuda:</b> 12 Runden: 12, 13, 14, Double, 15, 16, 17, Triple, 18, 19, 20, Bull. Treffer zählen ihren Wert. Gar kein Treffer in einer Aufnahme halbiert die Punkte.</li>
+  <li><b>DartBot:</b> in 01er und Cricket, fünf Stufen von Anfänger bis Weltklasse.</li></ul>`;
 }
 function render(){
   let h; switch(S.screen){case 'setup':h=viewSetup();break;case 'stats':h=viewStats();break;case 'rules':h=viewRules();break;
@@ -363,16 +498,17 @@ function render(){
   const focus=document.activeElement&&document.activeElement.id, pos=document.activeElement?.selectionStart;
   $app.innerHTML=h;
   if(focus){const e=document.getElementById(focus); if(e){e.focus(); try{e.setSelectionRange(pos,pos)}catch{}}}
-  persist();
+  persist(); scheduleBot();
 }
 $app.addEventListener('click',e=>{
-  const b=e.target.closest('[data-go],[data-set],[data-add],[data-del],[data-start],[data-hit],[data-m],[data-undo],[data-edit],[data-finish],[data-canceledit],[data-reset],[data-reset-yes],[data-reset-no]');
+  const b=e.target.closest('[data-go],[data-set],[data-add],[data-del],[data-bot],[data-start],[data-hit],[data-m],[data-undo],[data-edit],[data-finish],[data-canceledit],[data-reset],[data-reset-yes],[data-reset-no]');
   if(!b) return; const d=b.dataset;
   if('canceledit' in d){e.preventDefault();S.edit=null;render();return}
   if('go' in d){S.flash='';if(d.go==='game'){S.screen='game';render()}else go(d.go);return}
   if('set' in d){const k=d.set,cur=S.setup[k];S.setup[k]=typeof cur==='number'?Number(d.v):d.v;render();return}
-  if('add' in d){S.setup.names.push(`Spieler ${S.setup.names.length+1}`);render();return}
-  if('del' in d){S.setup.names.splice(+d.del,1);render();return}
+  if('add' in d){S.setup.names.push(`Spieler ${S.setup.names.length+1}`);S.setup.bots.push(0);render();return}
+  if('del' in d){S.setup.names.splice(+d.del,1);S.setup.bots.splice(+d.del,1);render();return}
+  if('bot' in d){const i=+d.bot;S.setup.bots[i]=(S.setup.bots[i]+1)%(LEVELS.length+1);render();return}
   if('start' in d){startGame();return}
   if('hit' in d){hit(+d.hit);return}
   if('m' in d){S.mult=+d.m;render();return}
@@ -386,24 +522,39 @@ $app.addEventListener('click',e=>{
 $app.addEventListener('input',e=>{ if(e.target.dataset.name!==undefined) S.setup.names[+e.target.dataset.name]=e.target.value; });
 
 function start(data){
-  if(data&&data.setup){S.setup=data.setup;S.config=data.config||null;S.darts=data.darts||[];S.screen=data.screen||'home';rebuild();}
+  if(data&&data.setup){
+    S.setup={...defaultSetup(),...data.setup};
+    if(!Array.isArray(S.setup.bots)||S.setup.bots.length!==S.setup.names.length) S.setup.bots=S.setup.names.map(()=>0);
+    S.config=data.config||null;S.darts=data.darts||[];S.screen=data.screen||'home';rebuild();
+  }
   render();
 }
 window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
 
-/* Selbsttest: ?test im URL-Hash ausführen -> Ergebnis in der Konsole */
+/* Selbsttest: Hash #selftest -> Ergebnis in der Konsole */
 if(location.hash==='#selftest'){
-  const cfg=(mode,o={})=>({mode,players:['A','B'],startScore:501,inRule:'single',outRule:'double',legs:1,lives:3,killerNumbers:[1,2],hammerTargets:[20,19,18,17,16,15,12,25],...o});
+  const cfg=(mode,o={})=>({mode,players:['A','B'],startScore:501,inRule:'single',outRule:'double',legs:1,sets:1,lives:3,killerNumbers:[1,2],hammerTargets:[20,19,18,17,16,15,12,25],cricketVariant:'standard',cricketNums:CRICKET,...o});
   const t20=T(20,3),tests={
     nineDart:()=>{const m=new Match(cfg('x01',{players:['A']}),[t20,t20,t20,t20,t20,t20,t20,T(19,3),T(12,2)]);return m.finished&&m.player.st.s180===2&&m.player.st.hiCo===141},
     doubleIn:()=>new Match(cfg('x01',{inRule:'double'}),[t20,T(10,2),T(20)]).players[0].score===461,
     masterOut:()=>new Match(cfg('x01',{startScore:120,outRule:'master',players:['A']}),[t20,t20]).finished,
     doubleOutBust:()=>{const m=new Match(cfg('x01',{startScore:120,players:['A']}),[t20,t20]);return !m.finished&&m.players[0].score===120},
+    sets:()=>{const m=new Match(cfg('x01',{startScore:40,legs:1,sets:2}),[T(20,2)]);return !m.finished&&m.players[0].setsWon===1&&m.current===1},
     killerSelf:()=>{const m=new Match(cfg('killer'),[T(1,2),T(1,2),T(1,2)]);return m.players[0].lives===3},
     hammer:()=>{const m=new Match(cfg('hammer'),[T(20),T(20),T(20),T(0),T(0),T(0)]);return m.players[0].score===120&&m.players[1].score===-60},
     hammerTargets:()=>{for(let i=0;i<200;i++){const t=makeConfig({mode:'hammer',players:['A','B']}).hammerTargets;if(new Set(t).size!==8||!t.slice(6).every(x=>[12,13,14,25].includes(x)))return false}return true},
+    cutThroat:()=>{const m=new Match(cfg('cricket',{cricketVariant:'cut'}),[t20,T(20,1),T(0)]);return m.players[0].score===0&&m.players[1].score===20},
+    noScore:()=>{const m=new Match(cfg('cricket',{cricketVariant:'noscore',players:['A']}),[...CRICKET.map(n=>n===25?T(25,2):T(n,3)),T(25,2)]);return m.finished},
+    tacticNums:()=>makeConfig({mode:'cricket',players:['A'],cricketVariant:'tactic'}).cricketNums.length===12,
+    catch40:()=>{const m=new Match(cfg('catch40',{players:['A']}),[T(1,1),T(20,2)]);return m.players[0].score===1&&m.round===1},
+    catch40fail:()=>{const m=new Match(cfg('catch40',{players:['A']}),[T(20,3)]);return m.players[0].score===0&&m.round===1},
+    bermuda:()=>{const m=new Match(cfg('bermuda',{players:['A']}),[T(12,3),T(0),T(0),T(0),T(0),T(0)]);return m.players[0].score===18},
+    checkout170:()=>checkoutPath(170,3,'double').map(label).join(',')==='T20,T20,Bull',
+    checkout40:()=>checkoutPath(40,3,'double').map(label).join(',')==='D20',
+    botFinishes:()=>{for(const mode of ['x01','cricket']){const m=new Match(makeConfig({mode,players:['A','B'],bots:[5,3],outRule:'double'}));
+      for(let i=0;i<3000&&!m.finished;i++) m.add(botThrow(botAim(m),m.botLevel(m.current))); if(!m.finished) return false} return true},
   };
-  console.log('SELFTEST',Object.entries(tests).map(([k,f])=>k+':'+(f()?'ok':'FAIL')).join(' '));
+  console.log('SELFTEST',Object.entries(tests).map(([k,f])=>{let r;try{r=f()}catch(e){r='ERR '+e.message}return k+':'+(r===true?'ok':'FAIL '+r)}).join(' '));
 }
 </script>
 </body>
