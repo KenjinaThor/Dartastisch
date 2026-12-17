@@ -69,6 +69,9 @@ input[type=text]{width:100%;font:inherit;color:var(--fg);background:var(--card);
 /* ============ Spiellogik (getrennt von der Oberfläche) ============ */
 const CRICKET = [20,19,18,17,16,15,25];
 const MODES = {x01:'01er',cricket:'Cricket',clock:'Around the Clock',shanghai:'Shanghai',killer:'Killer',hammer:'Hammer-Cricket',catch40:'Catch 40',bermuda:'Bermuda'};
+const CATEGORIES = {x01:{label:'01er',modes:['x01']},
+  party:{label:'Partyspiele',modes:['cricket','clock','shanghai','killer','hammer','catch40','bermuda']}};
+const catOf = mode => CATEGORIES.party.modes.includes(mode) ? 'party' : 'x01';
 const CRICKET_VARIANTS = {standard:'Standard',cut:'Cut-Throat',noscore:'No Score',tactic:'Tactic',random:'Random'};
 const BERMUDA = [12,13,14,'D',15,16,17,'T',18,19,20,25];
 const BOT_MODES = ['x01','cricket'];
@@ -341,7 +344,7 @@ const Store={
 /* ============ Oberfläche ============ */
 const $app=document.getElementById('app');
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const defaultSetup=()=>({mode:'x01',startScore:501,inRule:'single',outRule:'double',legs:1,sets:1,lives:3,cricketVariant:'standard',names:['Spieler 1','Spieler 2'],bots:[0,0]});
+const defaultSetup=()=>({category:'x01',mode:'x01',startScore:501,inRule:'single',outRule:'double',legs:1,sets:1,lives:3,cricketVariant:'standard',names:['Spieler 1','Spieler 2'],bots:[0,0]});
 let S={screen:'home',setup:defaultSetup(),config:null,darts:[],mult:1,edit:null,saved:false,resetAsk:false,flash:''};
 let match=null, botTimer=null;
 function rebuild(){ match=S.config?new Match(S.config,S.darts):null; }
@@ -404,9 +407,12 @@ function viewHome(){
 }
 function viewSetup(){
   const s=S.setup, x=s.mode==='x01', botsOk=BOT_MODES.includes(s.mode);
+  const party=CATEGORIES.party.modes;
   return `<header><button data-go="home">←</button><h1>Neues Spiel</h1></header><div class="pad">
-  <div class="grp"><label>Modus</label><div class="chips">${Object.entries(MODES).map(([k,v])=>
-    `<button class="${s.mode===k?'on':''}" data-set="mode" data-v="${k}">${v}</button>`).join('')}</div></div>
+  <div class="grp"><label>Kategorie</label><div class="chips">${Object.entries(CATEGORIES).map(([k,c])=>
+    `<button class="${s.category===k?'on':''}" data-setcat="${k}">${c.label}</button>`).join('')}</div></div>
+  ${s.category==='party'?`<div class="grp"><label>Spiel</label><div class="chips">${party.map(k=>
+    `<button class="${s.mode===k?'on':''}" data-set="mode" data-v="${k}">${MODES[k]}</button>`).join('')}</div></div>`:''}
   ${x?chips('Punkte','startScore',[101,201,301,501,701,901,1001,1501])+chips('Einstieg','inRule',['single','double'],v=>v==='single'?'Single In':'Double In')
      +chips('Ausstieg','outRule',['single','double','master'],v=>({single:'Single Out',double:'Double Out',master:'Master Out'}[v]))
      +chips('Legs pro Satz','legs',[1,2,3,5])+chips('Sätze zum Sieg','sets',[1,2,3,5]):''}
@@ -501,10 +507,11 @@ function render(){
   persist(); scheduleBot();
 }
 $app.addEventListener('click',e=>{
-  const b=e.target.closest('[data-go],[data-set],[data-add],[data-del],[data-bot],[data-start],[data-hit],[data-m],[data-undo],[data-edit],[data-finish],[data-canceledit],[data-reset],[data-reset-yes],[data-reset-no]');
+  const b=e.target.closest('[data-go],[data-set],[data-setcat],[data-add],[data-del],[data-bot],[data-start],[data-hit],[data-m],[data-undo],[data-edit],[data-finish],[data-canceledit],[data-reset],[data-reset-yes],[data-reset-no]');
   if(!b) return; const d=b.dataset;
   if('canceledit' in d){e.preventDefault();S.edit=null;render();return}
   if('go' in d){S.flash='';if(d.go==='game'){S.screen='game';render()}else go(d.go);return}
+  if('setcat' in d){const k=d.setcat;S.setup.category=k;if(!CATEGORIES[k].modes.includes(S.setup.mode))S.setup.mode=CATEGORIES[k].modes[0];render();return}
   if('set' in d){const k=d.set,cur=S.setup[k];S.setup[k]=typeof cur==='number'?Number(d.v):d.v;render();return}
   if('add' in d){S.setup.names.push(`Spieler ${S.setup.names.length+1}`);S.setup.bots.push(0);render();return}
   if('del' in d){S.setup.names.splice(+d.del,1);S.setup.bots.splice(+d.del,1);render();return}
@@ -524,6 +531,7 @@ $app.addEventListener('input',e=>{ if(e.target.dataset.name!==undefined) S.setup
 function start(data){
   if(data&&data.setup){
     S.setup={...defaultSetup(),...data.setup};
+    if(!S.setup.category) S.setup.category=catOf(S.setup.mode);
     if(!Array.isArray(S.setup.bots)||S.setup.bots.length!==S.setup.names.length) S.setup.bots=S.setup.names.map(()=>0);
     S.config=data.config||null;S.darts=data.darts||[];S.screen=data.screen||'home';rebuild();
   }
