@@ -315,9 +315,10 @@ class Match {
 }
 
 /* ============ Statistik ============ */
+const newId=()=>`${Date.now().toString(36)}${Math.random().toString(36).slice(2,8)}`;
 function recordOf(m,i){
   const p=m.players[i],s=p.st;
-  return {date:new Date().toISOString(),name:p.name,mode:m.c.mode,won:m.winners.includes(i),darts:s.darts,points:s.points,
+  return {id:newId(),date:new Date().toISOString(),name:p.name,mode:m.c.mode,won:m.winners.includes(i),darts:s.darts,points:s.points,
     f9Points:s.f9Points,f9Darts:s.f9Darts,coTries:s.coTries,co:s.co,hiCo:s.hiCo,s100:s.s100,s140:s.s140,s180:s.s180,marks:s.marks};
 }
 function summarize(records){
@@ -336,9 +337,68 @@ function summarize(records){
 }
 const Store={
   key:'dartscorer.records',
+  pkey:'dartscorer.pending',
   load(){try{return JSON.parse(localStorage.getItem(this.key)||'[]')}catch{return []}},
-  add(rs){try{localStorage.setItem(this.key,JSON.stringify([...this.load(),...rs]))}catch{}},
-  clear(){try{localStorage.removeItem(this.key)}catch{}},
+  save(list){try{localStorage.setItem(this.key,JSON.stringify(list))}catch{}},
+  pending(){try{return JSON.parse(localStorage.getItem(this.pkey)||'[]')}catch{return []}},
+  /// Neue Datensätze lokal sichern und für die Cloud vormerken.
+  add(rs){
+    this.save([...this.load(),...rs]);
+    try{localStorage.setItem(this.pkey,JSON.stringify([...this.pending(),...rs.map(r=>r.id)]))}catch{}
+  },
+  clearPending(ids){
+    try{localStorage.setItem(this.pkey,JSON.stringify(this.pending().filter(id=>!ids.includes(id))))}catch{}
+  },
+  /// Cloud-Datensätze (von anderen Geräten) ergänzen, ohne Duplikate.
+  merge(records){
+    const have=new Set(this.load().map(r=>r.id));
+    const extra=records.filter(r=>r.id&&!have.has(r.id));
+    if(extra.length) this.save([...this.load(),...extra]);
+  },
+  clear(){try{localStorage.removeItem(this.key);localStorage.removeItem(this.pkey)}catch{}},
+};
+
+/// Cloud-Sync über das Claude-Konto: dieselben Statistiken auf allen Geräten,
+/// auf denen man in Claude angemeldet ist. Ohne diese Fähigkeit bleibt alles lokal.
+const Cloud={
+  state:'init', // init | connecting | synced | offline | error
+  db:null,uid:null,
+  path(){return `data/users/${this.uid}/records`},
+  async start(){
+    this.state='connecting';render();
+    try{
+      const db=await window.claude?.use?.('db');
+      const user=await window.claude?.use?.('user');
+      if(!db||!user){this.state='offline';render();return}
+      this.db=db;this.uid=await user.id();
+      await this._sync();
+      this.state='synced';
+    }catch(e){console.warn('Cloud-Sync fehlgeschlagen',e);this.state='error';}
+    render();
+  },
+  async _sync(){
+    const snap=await this.db.collection(this.path()).get();
+    const cloud=snap.docs.map(d=>d.data());
+    Store.merge(cloud);
+    const have=new Set(cloud.map(r=>r.id)), pend=new Set(Store.pending());
+    const toUpload=Store.load().filter(r=>pend.has(r.id)&&!have.has(r.id));
+    for(const r of toUpload) await this.db.doc(`${this.path()}/${r.id}`).set(r);
+    Store.clearPending(toUpload.map(r=>r.id));
+  },
+  async push(records){
+    if(this.state!=='synced') return; // holt der nächste Sync nach
+    try{
+      for(const r of records) await this.db.doc(`${this.path()}/${r.id}`).set(r);
+      Store.clearPending(records.map(r=>r.id));
+    }catch(e){console.warn('Cloud-Schreiben fehlgeschlagen',e);}
+  },
+  async wipe(){
+    if(this.state!=='synced') return;
+    try{
+      const snap=await this.db.collection(this.path()).get();
+      for(const d of snap.docs){ const r=d.data(); await this.db.doc(`${this.path()}/${r.id||d.id}`).delete(); }
+    }catch(e){console.warn('Cloud-Löschen fehlgeschlagen',e);}
+  },
 };
 
 /* ============ Oberfläche ============ */
@@ -353,7 +413,9 @@ function go(screen){ if(S.screen==='game') saveIfDone(); S.screen=screen; S.edit
 function saveIfDone(){
   if(match&&match.finished&&!S.saved){
     S.saved=true;
-    Store.add(match.players.map((_,i)=>i).filter(i=>!match.botLevel(i)).map(i=>recordOf(match,i)));
+    const rs=match.players.map((_,i)=>i).filter(i=>!match.botLevel(i)).map(i=>recordOf(match,i));
+    Store.add(rs);
+    Cloud.push(rs);
   }
 }
 function startGame(){
@@ -475,6 +537,15 @@ function viewGame(){
       <button data-undo ${S.darts.length?'':'disabled'}>↶ Zurück</button>
     </div></div>`;
 }
+function cloudLine(){
+  switch(Cloud.state){
+    case 'synced': return '☁️ Mit deinem Claude-Konto synchronisiert · gilt auf allen Geräten, auf denen du angemeldet bist.';
+    case 'connecting': return '☁️ Verbinde …';
+    case 'error': return '☁️ Synchronisierung fehlgeschlagen. <a href="#" data-resync style="color:var(--gold)">Erneut versuchen</a>';
+    case 'offline': default:
+      return 'Nur auf diesem Gerät gespeichert. Öffne diese Seite über claude.ai, angemeldet mit deinem Konto, für Statistiken auf allen Geräten.';
+  }
+}
 function viewStats(){
   const all=summarize(Store.load()), f=v=>v.toFixed(1), names=Object.keys(all);
   return `<header><button data-go="home">←</button><h1>Statistiken</h1></header>
@@ -482,9 +553,9 @@ function viewStats(){
     ${[['3-Dart-Average (01er)',f(s.avg)],['Erste 9 Darts',f(s.first9)],['Checkout-Quote',f(s.coRate)+' %'],['Höchstes Finish',s.hi],
        ['100+ / 140+ / 180',`${s.s100} / ${s.s140} / ${s.s180}`],['Cricket: Marks pro Runde',f(s.mpr)]].map(([a,b])=>`<div class="r"><span>${a}</span><b>${b}</b></div>`).join('')}</details>`}).join('')
     :'<div class="empty">Noch keine beendeten Spiele.</div>'}
-  ${names.length?`<div class="pad">${S.resetAsk?`<div class="hint">Wirklich alle Statistiken auf diesem Gerät löschen?</div><div class="prow"><button class="danger" data-reset-yes>Ja, löschen</button><button data-reset-no>Abbrechen</button></div>`
+  ${names.length?`<div class="pad">${S.resetAsk?`<div class="hint">Wirklich alle Statistiken ${Cloud.state==='synced'?'auf allen Geräten':'auf diesem Gerät'} löschen?</div><div class="prow"><button class="danger" data-reset-yes>Ja, löschen</button><button data-reset-no>Abbrechen</button></div>`
     :`<button data-reset>Statistiken löschen</button>`}</div>`:''}
-  <div class="pad hint">Die Statistiken liegen nur in diesem Browser. Spiele gegen den DartBot zählen nicht mit.</div>`;
+  <div class="pad hint">${cloudLine()} Spiele gegen den DartBot zählen nicht mit.</div>`;
 }
 function viewRules(){
   return `<header><button data-go="home">←</button><h1>Regeln</h1></header><ul class="regeln">
@@ -507,7 +578,7 @@ function render(){
   persist(); scheduleBot();
 }
 $app.addEventListener('click',e=>{
-  const b=e.target.closest('[data-go],[data-set],[data-setcat],[data-add],[data-del],[data-bot],[data-start],[data-hit],[data-m],[data-undo],[data-edit],[data-finish],[data-canceledit],[data-reset],[data-reset-yes],[data-reset-no]');
+  const b=e.target.closest('[data-go],[data-set],[data-setcat],[data-add],[data-del],[data-bot],[data-start],[data-hit],[data-m],[data-undo],[data-edit],[data-finish],[data-canceledit],[data-reset],[data-reset-yes],[data-reset-no],[data-resync]');
   if(!b) return; const d=b.dataset;
   if('canceledit' in d){e.preventDefault();S.edit=null;render();return}
   if('go' in d){S.flash='';if(d.go==='game'){S.screen='game';render()}else go(d.go);return}
@@ -524,7 +595,8 @@ $app.addEventListener('click',e=>{
   if('finish' in d){go('home');return}
   if('reset' in d){S.resetAsk=true;render();return}
   if('resetNo' in d){S.resetAsk=false;render();return}
-  if('resetYes' in d){Store.clear();S.resetAsk=false;render();return}
+  if('resetYes' in d){Cloud.wipe();Store.clear();S.resetAsk=false;render();return}
+  if('resync' in d){e.preventDefault();Cloud.start();return}
 });
 $app.addEventListener('input',e=>{ if(e.target.dataset.name!==undefined) S.setup.names[+e.target.dataset.name]=e.target.value; });
 
@@ -538,6 +610,7 @@ function start(data){
   render();
 }
 window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+Cloud.start();
 
 /* Selbsttest: Hash #selftest -> Ergebnis in der Konsole */
 if(location.hash==='#selftest'){
