@@ -3,9 +3,7 @@
 ## Web-App / PWA (sofort nutzbar, installierbar, Details: `html_app/README.md`)
 - **claude.ai** (privat, kein Setup): https://claude.ai/artifact/CRLUUiPwyopZWAqMvZnqhJ
 - **GitHub Pages** (öffentlich, auf den Bildschirm installierbar):
-  `https://<dein-github-name>.github.io/Dartastisch/`, sobald unter
-  *Settings → Pages → Source: GitHub Actions* einmalig aktiviert (Workflow liegt
-  schon bereit).
+  https://kenjinathor.github.io/Dartastisch/
 
 Läuft direkt im Browser, auch auf dem Handy, und lässt sich von der
 GitHub-Pages-Adresse auf den Startbildschirm installieren. Enthält 01er,

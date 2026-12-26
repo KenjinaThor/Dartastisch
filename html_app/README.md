@@ -5,7 +5,7 @@
   Statistiken synchronisieren hier automatisch über dein Claude-Konto.
   Der Link ist privat; nur wer ihn von dir bekommt, kann die Seite öffnen.
 - **GitHub Pages** (öffentlich erreichbar, auf den Bildschirm installierbar):
-  nach Einrichtung (siehe unten) unter `https://<dein-github-name>.github.io/Dartastisch/`.
+  https://kenjinathor.github.io/Dartastisch/
   Dort läuft echtes Google-Login über Firebase statt des Claude-Kontos.
 
 Beides ist dieselbe `index.html`; welcher Weg für die Cloud-Statistik läuft, erkennt
@@ -28,8 +28,8 @@ braucht eine Verbindung.
 2. Unter „Build and deployment" → **Source: GitHub Actions** auswählen.
    (Mehr ist nicht nötig – der Workflow `.github/workflows/pages.yml` liegt schon
    im Repo und veröffentlicht bei jedem Push automatisch den Ordner `html_app/`.)
-3. Nach dem nächsten Push erscheint die Seite unter der dort angezeigten URL
-   (voraussichtlich `https://<dein-github-name>.github.io/Dartastisch/`).
+3. Nach dem nächsten Push erscheint die Seite unter
+   https://kenjinathor.github.io/Dartastisch/
 
 ## Echtes Google-Login + Cloud-Statistik einrichten (für die GitHub-Version)
 Ohne diese Schritte läuft die GitHub-Version einfach lokal pro Gerät – wie die
@@ -39,7 +39,7 @@ Statistiken, die über alle Geräte synchronisieren:
 1. Auf https://console.firebase.google.com ein Projekt anlegen.
 2. **Authentication → Anmeldemethode → Google** aktivieren.
 3. **Authentication → Settings → Authorized domains:** die GitHub-Pages-Domain
-   eintragen (z. B. `<dein-github-name>.github.io`).
+   eintragen: `kenjinathor.github.io`.
 4. **Firestore Database** erstellen und den Inhalt von `firestore.rules` unter
    „Regeln" einfügen.
 5. **Projekteinstellungen → Meine Apps → Web-App hinzufügen** (das `</>`-Symbol).
