@@ -478,7 +478,7 @@ function accountLabel(){
   if(Cloud.backend==='claude') return 'Mein Claude-Konto';
   return 'Konto';
 }
-let S={screen:'home',setup:defaultSetup(),config:null,darts:[],mult:1,edit:null,saved:false,resetAsk:false,flash:''};
+let S={screen:'home',setup:defaultSetup(),config:null,darts:[],mult:1,edit:null,saved:false,resetAsk:false,flash:'',loginDismissed:false};
 let match=null, botTimer=null;
 function rebuild(){ match=S.config?new Match(S.config,S.darts):null; }
 function persist(){ try{window.claude?.hot?.snapshot(()=>({screen:S.screen,setup:S.setup,config:S.config,darts:S.darts}))}catch{} }
@@ -540,6 +540,15 @@ function scheduleBot(){
 function chips(label,key,values,text=v=>v){
   return `<div class="grp"><label>${label}</label><div class="chips">${values.map(v=>
     `<button class="${S.setup[key]===v?'on':''}" data-set="${key}" data-v="${esc(v)}">${esc(text(v))}</button>`).join('')}</div></div>`;
+}
+function viewLogin(){
+  return `<div class="pad" style="padding-top:14vh;text-align:center">
+  <div style="font-size:56px;margin-bottom:10px">🎯</div>
+  <h1 style="margin:0 0 6px">Dart Scorer</h1>
+  <p class="hint" style="margin-bottom:16px">Melde dich mit Google an, damit deine Statistiken auf allen Geräten verfügbar sind.</p>
+  <div class="card" style="padding:14px;margin:0 auto 16px;max-width:360px">${cloudLine()}</div>
+  <button data-skiplogin style="background:none;color:var(--mut);text-decoration:underline;font-size:15px">Ohne Anmeldung fortfahren</button>
+  </div>`;
 }
 function viewHome(){
   const running=match&&!match.finished;
@@ -675,7 +684,9 @@ function viewRules(){
   <li><b>DartBot:</b> in 01er und Cricket, fünf Stufen von Anfänger bis Weltklasse.</li></ul>`;
 }
 function render(){
-  let h; switch(S.screen){case 'setup':h=viewSetup();break;case 'stats':h=viewStats();break;case 'rules':h=viewRules();break;
+  let h;
+  if(S.screen==='home'&&Cloud.backend==='firebase'&&Cloud.state!=='synced'&&!S.loginDismissed) h=viewLogin();
+  else switch(S.screen){case 'setup':h=viewSetup();break;case 'stats':h=viewStats();break;case 'rules':h=viewRules();break;
     case 'game': h=match?viewGame():viewHome();break; default:h=viewHome();}
   const focus=document.activeElement&&document.activeElement.id, pos=document.activeElement?.selectionStart;
   $app.innerHTML=h;
@@ -683,9 +694,10 @@ function render(){
   persist(); scheduleBot();
 }
 $app.addEventListener('click',e=>{
-  const b=e.target.closest('[data-go],[data-set],[data-setcat],[data-add],[data-del],[data-bot],[data-link],[data-delprof],[data-start],[data-hit],[data-m],[data-undo],[data-edit],[data-finish],[data-canceledit],[data-reset],[data-reset-yes],[data-reset-no],[data-resync],[data-signin],[data-signout]');
+  const b=e.target.closest('[data-go],[data-set],[data-setcat],[data-add],[data-del],[data-bot],[data-link],[data-delprof],[data-skiplogin],[data-start],[data-hit],[data-m],[data-undo],[data-edit],[data-finish],[data-canceledit],[data-reset],[data-reset-yes],[data-reset-no],[data-resync],[data-signin],[data-signout]');
   if(!b) return; const d=b.dataset;
   if('canceledit' in d){e.preventDefault();S.edit=null;render();return}
+  if('skiplogin' in d){S.loginDismissed=true;render();return}
   if('go' in d){S.flash='';if(d.go==='game'){S.screen='game';render()}else go(d.go);return}
   if('setcat' in d){const k=d.setcat;S.setup.category=k;if(!CATEGORIES[k].modes.includes(S.setup.mode))S.setup.mode=CATEGORIES[k].modes[0];render();return}
   if('set' in d){const k=d.set,cur=S.setup[k];S.setup[k]=typeof cur==='number'?Number(d.v):d.v;render();return}
