@@ -18,7 +18,7 @@ if (!firebaseConfig) {
       import(`https://www.gstatic.com/firebasejs/${SDK}/firebase-auth.js`),
       import(`https://www.gstatic.com/firebasejs/${SDK}/firebase-firestore.js`),
     ]);
-    const { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } = authMod;
+    const { getAuth, GoogleAuthProvider, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged } = authMod;
     const { getFirestore, doc, setDoc, deleteDoc, getDocs, collection } = storeMod;
 
     const app = initializeApp(firebaseConfig);
@@ -28,17 +28,27 @@ if (!firebaseConfig) {
 
     let user = null;
     const listeners = [];
+    const notify = (err) => { for (const cb of listeners) cb(user, err || null); };
+
+    // Weiterleitung statt Pop-up: zuverlässiger in Safari (Pop-ups werden dort oft
+    // blockiert oder vom Tracking-Schutz abgebrochen). Nach der Rückkehr von Google
+    // einen möglichen Fehler einmalig einfangen (z. B. nicht erlaubte Domain).
+    getRedirectResult(auth).catch((e) => notify(e));
+
     onAuthStateChanged(auth, (u) => {
       user = u ? { uid: u.uid, email: u.email, displayName: u.displayName } : null;
-      for (const cb of listeners) cb(user);
+      notify();
     });
 
     const col = () => collection(db, 'users', user.uid, 'records');
 
     resolve({
-      /// cb(user|null) wird bei jeder Anmeldeänderung aufgerufen, auch beim ersten Laden.
+      /// cb(user|null, error|null) wird bei jeder Anmeldeänderung aufgerufen, auch beim ersten Laden.
       subscribe(cb) { listeners.push(cb); },
-      signIn: () => signInWithPopup(auth, provider),
+      async signIn() {
+        try { await signInWithRedirect(auth, provider); }
+        catch (e) { notify(e); throw e; }
+      },
       signOut: () => signOut(auth),
       async getRecords() {
         if (!user) return [];
