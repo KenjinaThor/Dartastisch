@@ -18,7 +18,7 @@ if (!firebaseConfig) {
       import(`https://www.gstatic.com/firebasejs/${SDK}/firebase-auth.js`),
       import(`https://www.gstatic.com/firebasejs/${SDK}/firebase-firestore.js`),
     ]);
-    const { getAuth, GoogleAuthProvider, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged } = authMod;
+    const { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged } = authMod;
     const { getFirestore, doc, setDoc, deleteDoc, getDocs, collection } = storeMod;
 
     const app = initializeApp(firebaseConfig);
@@ -30,9 +30,8 @@ if (!firebaseConfig) {
     const listeners = [];
     const notify = (err) => { for (const cb of listeners) cb(user, err || null); };
 
-    // Weiterleitung statt Pop-up: zuverlässiger in Safari (Pop-ups werden dort oft
-    // blockiert oder vom Tracking-Schutz abgebrochen). Nach der Rückkehr von Google
-    // einen möglichen Fehler einmalig einfangen (z. B. nicht erlaubte Domain).
+    // Falls eine Weiterleitung im Gang war (Rückfallweg, siehe signIn()), deren
+    // Ergebnis bzw. einen möglichen Fehler einmalig einfangen.
     getRedirectResult(auth).catch((e) => notify(e));
 
     onAuthStateChanged(auth, (u) => {
@@ -46,8 +45,19 @@ if (!firebaseConfig) {
       /// cb(user|null, error|null) wird bei jeder Anmeldeänderung aufgerufen, auch beim ersten Laden.
       subscribe(cb) { listeners.push(cb); },
       async signIn() {
-        try { await signInWithRedirect(auth, provider); }
-        catch (e) { notify(e); throw e; }
+        // Pop-up zuerst: bleibt im selben Tab/Kontext, daher kein Risiko, dass Safaris
+        // Tracking-Schutz den Anmeldezustand bei einer Seiten-Weiterleitung verwirft
+        // (das führte zu einer Endlos-Schleife aus Anmeldeversuchen).
+        try { await signInWithPopup(auth, provider); return; }
+        catch (e) {
+          // Nur bei blockiertem/unmöglichem Pop-up auf Weiterleitung ausweichen,
+          // nicht bei einem vom Nutzer geschlossenen Pop-up oder echten Fehlern.
+          if (e?.code === 'auth/popup-blocked' || e?.code === 'auth/operation-not-supported-in-this-environment') {
+            try { await signInWithRedirect(auth, provider); return; }
+            catch (e2) { notify(e2); throw e2; }
+          }
+          notify(e); throw e;
+        }
       },
       signOut: () => signOut(auth),
       async getRecords() {
