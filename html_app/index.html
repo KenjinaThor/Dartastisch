@@ -106,7 +106,7 @@ function makeConfig(o,rnd=Math.random){
   let cn=CRICKET;
   if(variant==='tactic') cn=[20,19,18,17,16,15,14,13,12,11,10,25];
   if(variant==='random') cn=[...shuffle(Array.from({length:20},(_,i)=>i+1),rnd).slice(0,6).sort((x,y)=>y-x),25];
-  return {mode:o.mode,players,bots:o.bots||players.map(()=>0),startScore:o.startScore||501,inRule:o.inRule||'single',outRule:o.outRule||'double',
+  return {mode:o.mode,players,bots:o.bots||players.map(()=>0),linked:o.linked||players.map(()=>false),startScore:o.startScore||501,inRule:o.inRule||'single',outRule:o.outRule||'double',
           legs:o.legs||1,sets:o.sets||1,lives:o.lives||3,killerNumbers:nums,hammerTargets:[20,19,18,17,16,15,...wild],
           cricketVariant:variant,cricketNums:cn};
 }
@@ -456,7 +456,12 @@ const Cloud={
 /* ============ Oberfläche ============ */
 const $app=document.getElementById('app');
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const defaultSetup=()=>({category:'x01',mode:'x01',startScore:501,inRule:'single',outRule:'double',legs:1,sets:1,lives:3,cricketVariant:'standard',names:['Spieler 1','Spieler 2'],bots:[0,0]});
+const defaultSetup=()=>({category:'x01',mode:'x01',startScore:501,inRule:'single',outRule:'double',legs:1,sets:1,lives:3,cricketVariant:'standard',names:['Spieler 1','Spieler 2'],bots:[0,0],linkedIndex:null});
+function accountLabel(){
+  if(Cloud.backend==='firebase') return Cloud.email||'Google-Konto';
+  if(Cloud.backend==='claude') return 'Mein Claude-Konto';
+  return 'Konto';
+}
 let S={screen:'home',setup:defaultSetup(),config:null,darts:[],mult:1,edit:null,saved:false,resetAsk:false,flash:''};
 let match=null, botTimer=null;
 function rebuild(){ match=S.config?new Match(S.config,S.darts):null; }
@@ -465,9 +470,14 @@ function go(screen){ if(S.screen==='game') saveIfDone(); S.screen=screen; S.edit
 function saveIfDone(){
   if(match&&match.finished&&!S.saved){
     S.saved=true;
-    const rs=match.players.map((_,i)=>i).filter(i=>!match.botLevel(i)).map(i=>recordOf(match,i));
-    Store.add(rs);
-    Cloud.push(rs);
+    // Bei Firebase-Konto-Anmeldung zählen nur mit dem Konto verknüpfte Spieler dauerhaft;
+    // nicht verknüpfte ("Gast") liefern nur die Live-Werte während des laufenden Spiels.
+    // Sonst (claude.ai oder ganz ohne Konto-System) wie bisher: alle menschlichen Spieler lokal speichern.
+    const keep = Cloud.backend==='firebase'
+      ? i=>!match.botLevel(i)&&match.c.linked?.[i]
+      : i=>!match.botLevel(i);
+    const rs=match.players.map((_,i)=>i).filter(keep).map(i=>recordOf(match,i));
+    if(rs.length){ Store.add(rs); Cloud.push(rs); }
   }
 }
 function startGame(){
@@ -479,7 +489,8 @@ function startGame(){
     const base=`🤖 ${LEVELS[L-1].n}`; used[base]=(used[base]||0)+1; return used[base]>1?`${base} ${used[base]}`:base;
   });
   if(s.mode==='killer'&&names.length<2){ S.flash='Killer braucht mindestens 2 Spieler'; render(); return; }
-  S.config=makeConfig({mode:s.mode,players:names,bots:s.names.map((_,i)=>botsOk?s.bots[i]:0),startScore:s.startScore,inRule:s.inRule,outRule:s.outRule,
+  S.config=makeConfig({mode:s.mode,players:names,bots:s.names.map((_,i)=>botsOk?s.bots[i]:0),
+    linked:s.names.map((_,i)=>i===s.linkedIndex),startScore:s.startScore,inRule:s.inRule,outRule:s.outRule,
     legs:s.legs,sets:s.sets,lives:s.lives,cricketVariant:s.cricketVariant});
   S.darts=[];S.mult=1;S.edit=null;S.saved=false;S.flash='';S.screen='game';rebuild();render();
 }
@@ -522,7 +533,9 @@ function viewHome(){
 function viewSetup(){
   const s=S.setup, x=s.mode==='x01', botsOk=BOT_MODES.includes(s.mode);
   const party=CATEGORIES.party.modes;
+  const accounts=Cloud.backend==='firebase', canLink=accounts&&Cloud.state==='synced';
   return `<header><button data-go="home">←</button><h1>Neues Spiel</h1></header><div class="pad">
+  ${accounts?`<div class="grp"><label>Konto</label><div class="card" style="padding:12px 14px">${cloudLine()}</div></div>`:''}
   <div class="grp"><label>Kategorie</label><div class="chips">${Object.entries(CATEGORIES).map(([k,c])=>
     `<button class="${s.category===k?'on':''}" data-setcat="${k}">${c.label}</button>`).join('')}</div></div>
   ${s.category==='party'?`<div class="grp"><label>Spiel</label><div class="chips">${party.map(k=>
@@ -533,12 +546,17 @@ function viewSetup(){
   ${s.mode==='cricket'?chips('Variante','cricketVariant',Object.keys(CRICKET_VARIANTS),v=>CRICKET_VARIANTS[v]):''}
   ${s.mode==='killer'?chips('Leben','lives',[3,5]):''}
   <div class="grp"><label>Spieler (bis 6)</label>${s.names.map((n,i)=>{
-    const L=botsOk?s.bots[i]:0;
-    return `<div class="prow">${L?`<div class="botname">🤖 ${LEVELS[L-1].n}</div>`:`<input type="text" id="name${i}" data-name="${i}" maxlength="20" value="${esc(n)}" aria-label="Spieler ${i+1}">`}
-    ${botsOk?`<button data-bot="${i}" title="Mensch oder DartBot-Stufe wechseln">${L?'Stufe '+L:'👤'}</button>`:''}
+    const L=botsOk?s.bots[i]:0, linked=s.linkedIndex===i;
+    const field=linked?`<div class="botname">☁️ ${esc(accountLabel())}</div>`
+      :L?`<div class="botname">🤖 ${LEVELS[L-1].n}</div>`
+      :`<input type="text" id="name${i}" data-name="${i}" maxlength="20" value="${esc(n)}" aria-label="Spieler ${i+1}">`;
+    return `<div class="prow">${field}
+    ${canLink?`<button data-link="${i}" title="Mit ${Cloud.backend==='firebase'?'Google':'Konto'} verknüpfen">${linked?'🔗':'👤🔗'}</button>`:''}
+    ${botsOk&&!linked?`<button data-bot="${i}" title="Mensch oder DartBot-Stufe wechseln">${L?'Stufe '+L:'👤'}</button>`:''}
     ${s.names.length>1?`<button data-del="${i}" aria-label="Entfernen">✕</button>`:''}</div>`}).join('')}
     ${s.names.length<6?`<button data-add>＋ Spieler hinzufügen</button>`:''}
-    ${botsOk?`<div class="hint" style="margin-top:6px">Mit 👤 wechselst du zwischen Mensch und DartBot (Stufe 1 Anfänger bis 5 Weltklasse).</div>`:`<div class="hint" style="margin-top:6px">DartBot gibt es für 01er und Cricket.</div>`}</div>
+    ${botsOk?`<div class="hint" style="margin-top:6px">Mit 👤 wechselst du zwischen Mensch und DartBot (Stufe 1 Anfänger bis 5 Weltklasse).</div>`:`<div class="hint" style="margin-top:6px">DartBot gibt es für 01er und Cricket.</div>`}
+    ${accounts?`<div class="hint" style="margin-top:6px">${canLink?'🔗 verknüpft genau einen Spieler mit deinem angemeldeten Konto – nur dessen Statistiken werden dauerhaft gespeichert und geräteübergreifend synchronisiert. Alle anderen zählen nur für dieses Spiel.':'Melde dich oben an, um einen Spieler mit deinem Konto zu verknüpfen und seine Statistiken dauerhaft zu speichern.'}</div>`:''}</div>
   ${S.flash?`<div class="msg">${esc(S.flash)}</div>`:''}
   <button class="pri" data-start style="padding:18px;font-size:20px">Start</button></div>`;
 }
@@ -636,15 +654,31 @@ function render(){
   persist(); scheduleBot();
 }
 $app.addEventListener('click',e=>{
-  const b=e.target.closest('[data-go],[data-set],[data-setcat],[data-add],[data-del],[data-bot],[data-start],[data-hit],[data-m],[data-undo],[data-edit],[data-finish],[data-canceledit],[data-reset],[data-reset-yes],[data-reset-no],[data-resync],[data-signin],[data-signout]');
+  const b=e.target.closest('[data-go],[data-set],[data-setcat],[data-add],[data-del],[data-bot],[data-link],[data-start],[data-hit],[data-m],[data-undo],[data-edit],[data-finish],[data-canceledit],[data-reset],[data-reset-yes],[data-reset-no],[data-resync],[data-signin],[data-signout]');
   if(!b) return; const d=b.dataset;
   if('canceledit' in d){e.preventDefault();S.edit=null;render();return}
   if('go' in d){S.flash='';if(d.go==='game'){S.screen='game';render()}else go(d.go);return}
   if('setcat' in d){const k=d.setcat;S.setup.category=k;if(!CATEGORIES[k].modes.includes(S.setup.mode))S.setup.mode=CATEGORIES[k].modes[0];render();return}
   if('set' in d){const k=d.set,cur=S.setup[k];S.setup[k]=typeof cur==='number'?Number(d.v):d.v;render();return}
   if('add' in d){S.setup.names.push(`Spieler ${S.setup.names.length+1}`);S.setup.bots.push(0);render();return}
-  if('del' in d){S.setup.names.splice(+d.del,1);S.setup.bots.splice(+d.del,1);render();return}
-  if('bot' in d){const i=+d.bot;S.setup.bots[i]=(S.setup.bots[i]+1)%(LEVELS.length+1);render();return}
+  if('del' in d){
+    const i=+d.del;
+    S.setup.names.splice(i,1);S.setup.bots.splice(i,1);
+    if(S.setup.linkedIndex===i) S.setup.linkedIndex=null;
+    else if(S.setup.linkedIndex>i) S.setup.linkedIndex--;
+    render();return;
+  }
+  if('bot' in d){
+    const i=+d.bot;
+    if(S.setup.linkedIndex===i) S.setup.linkedIndex=null; // Bot kann nicht gleichzeitig verknüpft sein
+    S.setup.bots[i]=(S.setup.bots[i]+1)%(LEVELS.length+1);render();return;
+  }
+  if('link' in d){
+    const i=+d.link;
+    if(S.setup.linkedIndex===i){ S.setup.linkedIndex=null; S.setup.names[i]=`Spieler ${i+1}`; }
+    else{ S.setup.linkedIndex=i; S.setup.bots[i]=0; S.setup.names[i]=accountLabel(); }
+    render();return;
+  }
   if('start' in d){startGame();return}
   if('hit' in d){hit(+d.hit);return}
   if('m' in d){S.mult=+d.m;render();return}
