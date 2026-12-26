@@ -1,14 +1,20 @@
 # Dart Scorer (Stufe 1 und 2)
 
-## HTML-App (sofort nutzbar, kein Setup)
-https://claude.ai/artifact/CRLUUiPwyopZWAqMvZnqhJ
+## Web-App / PWA (sofort nutzbar, installierbar, Details: `html_app/README.md`)
+- **claude.ai** (privat, kein Setup): https://claude.ai/artifact/CRLUUiPwyopZWAqMvZnqhJ
+- **GitHub Pages** (öffentlich, auf den Bildschirm installierbar):
+  `https://<dein-github-name>.github.io/Dartastisch/`, sobald unter
+  *Settings → Pages → Source: GitHub Actions* einmalig aktiviert (Workflow liegt
+  schon bereit).
 
-Läuft direkt im Browser, auch auf dem Handy. Enthält 01er, Partyspiele
-(Cricket-Varianten, Around the Clock, Shanghai, Killer, Hammer-Cricket,
-Catch 40, Bermuda), DartBot und Checkout-Vorschläge. Statistiken werden
-pro Spieler gespeichert und synchronisieren sich automatisch über alle
-Geräte, auf denen man bei Claude angemeldet ist. Der Link ist privat;
-nur wer ihn von dir bekommt, kann die Seite öffnen. Quelle: `html_app/index.html`.
+Läuft direkt im Browser, auch auf dem Handy, und lässt sich von der
+GitHub-Pages-Adresse auf den Startbildschirm installieren. Enthält 01er,
+Partyspiele (Cricket-Varianten, Around the Clock, Shanghai, Killer,
+Hammer-Cricket, Catch 40, Bermuda), DartBot und Checkout-Vorschläge.
+Statistiken werden pro Spieler gespeichert: bei claude.ai automatisch über das
+Claude-Konto, auf GitHub Pages wahlweise über echtes Google-Login + Firebase
+(Einrichtung in `html_app/README.md`). Ohne Einrichtung bleibt alles lokal auf
+dem Gerät. Quelle: `html_app/`.
 
 ## Flutter-App
 

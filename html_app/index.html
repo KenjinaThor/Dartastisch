@@ -5,6 +5,14 @@
 <title>Dart Scorer</title>
 <meta name="claude:search" content="Dart-Zähler im Browser: 01er (101 bis 1501) mit Single/Double In, Single/Double/Master Out, Legs und Sätzen, Cricket-Varianten, Around the Clock, Shanghai, Killer, Hammer-Cricket, Catch 40 und Bermuda, mit DartBot und Finish-Vorschlägen. Große Tasten für die Eingabe am Board, einzelne Würfe lassen sich korrigieren, Statistiken wie Average, Checkout-Quote und 180er. Dunkles, deutsches Oberflächendesign wie ein Scoreboard-App.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0f1512">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-512.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Dart Scorer">
 <style>
 :root{--bg:#0f1512;--card:#1a241f;--card2:#243229;--fg:#eef3ef;--mut:#93a69a;--acc:#2fbf71;--accfg:#06210f;--warn:#ff6b5e;--gold:#f2c14e}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -66,6 +74,13 @@ input[type=text]{width:100%;font:inherit;color:var(--fg);background:var(--card);
 <div id="app"></div>
 <script>
 'use strict';
+// Installierbar/offlinefähig außerhalb von claude.ai (GitHub Pages & Co.); innerhalb von
+// claude.ai läuft die Seite im Artefakt-Rahmen, dort gibt es keinen eigenen Service Worker.
+if('serviceWorker' in navigator && !window.claude){
+  window.addEventListener('load',()=>{navigator.serviceWorker.register('sw.js').catch(()=>{})});
+}
+// Wird von firebase-sync.js aufgelöst: null (nicht eingerichtet) oder die FirebaseSync-API.
+window.__fsReady = new Promise(res=>{window.__fsResolve=res});
 /* ============ Spiellogik (getrennt von der Oberfläche) ============ */
 const CRICKET = [20,19,18,17,16,15,25];
 const MODES = {x01:'01er',cricket:'Cricket',clock:'Around the Clock',shanghai:'Shanghai',killer:'Killer',hammer:'Hammer-Cricket',catch40:'Catch 40',bermuda:'Bermuda'};
@@ -358,25 +373,41 @@ const Store={
   clear(){try{localStorage.removeItem(this.key);localStorage.removeItem(this.pkey)}catch{}},
 };
 
-/// Cloud-Sync über das Claude-Konto: dieselben Statistiken auf allen Geräten,
-/// auf denen man in Claude angemeldet ist. Ohne diese Fähigkeit bleibt alles lokal.
+/// Cloud-Sync, zwei mögliche Wege:
+/// - innerhalb von claude.ai über das Claude-Konto (kein Login nötig, automatisch),
+/// - außerhalb (z. B. GitHub Pages) über Firebase mit echtem Google-Login, falls
+///   firebase-config.js eingerichtet ist. Ohne beides bleibt alles nur lokal.
+const timeout=(ms,v=null)=>new Promise(res=>setTimeout(()=>res(v),ms));
 const Cloud={
-  state:'init', // init | connecting | synced | offline | error
-  db:null,uid:null,
+  state:'init', // init | connecting | synced | signedout | offline | error
+  backend:null, // 'claude' | 'firebase'
+  db:null,uid:null,fb:null,email:null,
   path(){return `data/users/${this.uid}/records`},
   async start(){
     this.state='connecting';render();
     try{
       const db=await window.claude?.use?.('db');
       const user=await window.claude?.use?.('user');
-      if(!db||!user){this.state='offline';render();return}
-      this.db=db;this.uid=await user.id();
-      await this._sync();
-      this.state='synced';
-    }catch(e){console.warn('Cloud-Sync fehlgeschlagen',e);this.state='error';}
+      if(db&&user){
+        this.backend='claude';this.db=db;this.uid=await user.id();
+        await this._syncClaude();
+        this.state='synced';render();
+        return;
+      }
+      const fs=await Promise.race([window.__fsReady,timeout(4000)]);
+      if(!fs){this.state='offline';render();return}
+      this.backend='firebase';this.fb=fs;
+      fs.subscribe((u)=>this._onFirebaseUser(u));
+    }catch(e){console.warn('Cloud-Sync fehlgeschlagen',e);this.state='error';render();}
+  },
+  async _onFirebaseUser(u){
+    if(!u){this.state='signedout';this.email=null;render();return}
+    this.state='connecting';this.uid=u.uid;this.email=u.email;render();
+    try{ await this._syncFirebase(); this.state='synced'; }
+    catch(e){ console.warn('Cloud-Sync fehlgeschlagen',e); this.state='error'; }
     render();
   },
-  async _sync(){
+  async _syncClaude(){
     const snap=await this.db.collection(this.path()).get();
     const cloud=snap.docs.map(d=>d.data());
     Store.merge(cloud);
@@ -385,16 +416,32 @@ const Cloud={
     for(const r of toUpload) await this.db.doc(`${this.path()}/${r.id}`).set(r);
     Store.clearPending(toUpload.map(r=>r.id));
   },
+  async _syncFirebase(){
+    const cloud=await this.fb.getRecords();
+    Store.merge(cloud);
+    const have=new Set(cloud.map(r=>r.id)), pend=new Set(Store.pending());
+    const toUpload=Store.load().filter(r=>pend.has(r.id)&&!have.has(r.id));
+    for(const r of toUpload) await this.fb.setRecord(r);
+    Store.clearPending(toUpload.map(r=>r.id));
+  },
   async push(records){
     if(this.state!=='synced') return; // holt der nächste Sync nach
     try{
-      for(const r of records) await this.db.doc(`${this.path()}/${r.id}`).set(r);
+      if(this.backend==='firebase'){ for(const r of records) await this.fb.setRecord(r); }
+      else { for(const r of records) await this.db.doc(`${this.path()}/${r.id}`).set(r); }
       Store.clearPending(records.map(r=>r.id));
     }catch(e){console.warn('Cloud-Schreiben fehlgeschlagen',e);}
   },
+  async signIn(){ if(this.backend==='firebase') await this.fb.signIn(); },
+  async signOut(){ if(this.backend==='firebase') await this.fb.signOut(); },
   async wipe(){
     if(this.state!=='synced') return;
     try{
+      if(this.backend==='firebase'){
+        const cloud=await this.fb.getRecords();
+        for(const r of cloud) await this.fb.deleteRecord(r.id);
+        return;
+      }
       const snap=await this.db.collection(this.path()).get();
       for(const d of snap.docs){ const r=d.data(); await this.db.doc(`${this.path()}/${r.id||d.id}`).delete(); }
     }catch(e){console.warn('Cloud-Löschen fehlgeschlagen',e);}
@@ -539,11 +586,17 @@ function viewGame(){
 }
 function cloudLine(){
   switch(Cloud.state){
-    case 'synced': return '☁️ Mit deinem Claude-Konto synchronisiert · gilt auf allen Geräten, auf denen du angemeldet bist.';
+    case 'synced':
+      return Cloud.backend==='firebase'
+        ? `☁️ Angemeldet als ${esc(Cloud.email||'')} · auf allen Geräten synchronisiert · <a href="#" data-signout style="color:var(--gold)">Abmelden</a>`
+        : '☁️ Mit deinem Claude-Konto synchronisiert · gilt auf allen Geräten, auf denen du angemeldet bist.';
     case 'connecting': return '☁️ Verbinde …';
+    case 'signedout': return 'Noch nicht angemeldet. <a href="#" data-signin style="color:var(--gold)">Mit Google anmelden</a> für Statistiken auf allen Geräten.';
     case 'error': return '☁️ Synchronisierung fehlgeschlagen. <a href="#" data-resync style="color:var(--gold)">Erneut versuchen</a>';
     case 'offline': default:
-      return 'Nur auf diesem Gerät gespeichert. Öffne diese Seite über claude.ai, angemeldet mit deinem Konto, für Statistiken auf allen Geräten.';
+      return window.claude
+        ? 'Nur auf diesem Gerät gespeichert. Öffne diese Seite über claude.ai, angemeldet mit deinem Konto, für Statistiken auf allen Geräten.'
+        : 'Nur auf diesem Gerät gespeichert.';
   }
 }
 function viewStats(){
@@ -578,7 +631,7 @@ function render(){
   persist(); scheduleBot();
 }
 $app.addEventListener('click',e=>{
-  const b=e.target.closest('[data-go],[data-set],[data-setcat],[data-add],[data-del],[data-bot],[data-start],[data-hit],[data-m],[data-undo],[data-edit],[data-finish],[data-canceledit],[data-reset],[data-reset-yes],[data-reset-no],[data-resync]');
+  const b=e.target.closest('[data-go],[data-set],[data-setcat],[data-add],[data-del],[data-bot],[data-start],[data-hit],[data-m],[data-undo],[data-edit],[data-finish],[data-canceledit],[data-reset],[data-reset-yes],[data-reset-no],[data-resync],[data-signin],[data-signout]');
   if(!b) return; const d=b.dataset;
   if('canceledit' in d){e.preventDefault();S.edit=null;render();return}
   if('go' in d){S.flash='';if(d.go==='game'){S.screen='game';render()}else go(d.go);return}
@@ -597,6 +650,8 @@ $app.addEventListener('click',e=>{
   if('resetNo' in d){S.resetAsk=false;render();return}
   if('resetYes' in d){Cloud.wipe();Store.clear();S.resetAsk=false;render();return}
   if('resync' in d){e.preventDefault();Cloud.start();return}
+  if('signin' in d){e.preventDefault();Cloud.signIn().catch(e=>console.warn(e));return}
+  if('signout' in d){e.preventDefault();Cloud.signOut().catch(e=>console.warn(e));return}
 });
 $app.addEventListener('input',e=>{ if(e.target.dataset.name!==undefined) S.setup.names[+e.target.dataset.name]=e.target.value; });
 
@@ -638,5 +693,6 @@ if(location.hash==='#selftest'){
   console.log('SELFTEST',Object.entries(tests).map(([k,f])=>{let r;try{r=f()}catch(e){r='ERR '+e.message}return k+':'+(r===true?'ok':'FAIL '+r)}).join(' '));
 }
 </script>
+<script type="module" src="firebase-sync.js"></script>
 </body>
 </html>
