@@ -106,7 +106,7 @@ function makeConfig(o,rnd=Math.random){
   let cn=CRICKET;
   if(variant==='tactic') cn=[20,19,18,17,16,15,14,13,12,11,10,25];
   if(variant==='random') cn=[...shuffle(Array.from({length:20},(_,i)=>i+1),rnd).slice(0,6).sort((x,y)=>y-x),25];
-  return {mode:o.mode,players,bots:o.bots||players.map(()=>0),linked:o.linked||players.map(()=>false),startScore:o.startScore||501,inRule:o.inRule||'single',outRule:o.outRule||'double',
+  return {mode:o.mode,players,bots:o.bots||players.map(()=>0),googleLinked:o.googleLinked||players.map(()=>false),profileLinked:o.profileLinked||players.map(()=>false),startScore:o.startScore||501,inRule:o.inRule||'single',outRule:o.outRule||'double',
           legs:o.legs||1,sets:o.sets||1,lives:o.lives||3,killerNumbers:nums,hammerTargets:[20,19,18,17,16,15,...wild],
           cricketVariant:variant,cricketNums:cn};
 }
@@ -373,6 +373,22 @@ const Store={
   clear(){try{localStorage.removeItem(this.key);localStorage.removeItem(this.pkey)}catch{}},
 };
 
+/// Dauerhafte Spieler-Profile, nur auf diesem Gerät gespeichert (kein Konto nötig).
+/// Ein mit einem Profil verknüpfter Spieler wird nach dem Spiel dauerhaft lokal
+/// gespeichert; ein frei eingetippter Gastname dagegen nur für die laufende Partie.
+const Profiles={
+  key:'dartscorer.profiles',
+  load(){try{return JSON.parse(localStorage.getItem(this.key)||'[]')}catch{return []}},
+  save(list){try{localStorage.setItem(this.key,JSON.stringify(list))}catch{}},
+  add(name){
+    const list=this.load();
+    let p=list.find(p=>p.name===name);
+    if(!p){ p={id:newId(),name,createdAt:new Date().toISOString()}; list.push(p); this.save(list); }
+    return p;
+  },
+  remove(id){ this.save(this.load().filter(p=>p.id!==id)); },
+};
+
 /// Cloud-Sync, zwei mögliche Wege:
 /// - innerhalb von claude.ai über das Claude-Konto (kein Login nötig, automatisch),
 /// - außerhalb (z. B. GitHub Pages) über Firebase mit echtem Google-Login, falls
@@ -456,7 +472,7 @@ const Cloud={
 /* ============ Oberfläche ============ */
 const $app=document.getElementById('app');
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const defaultSetup=()=>({category:'x01',mode:'x01',startScore:501,inRule:'single',outRule:'double',legs:1,sets:1,lives:3,cricketVariant:'standard',names:['Spieler 1','Spieler 2'],bots:[0,0],linkedIndex:null});
+const defaultSetup=()=>({category:'x01',mode:'x01',startScore:501,inRule:'single',outRule:'double',legs:1,sets:1,lives:3,cricketVariant:'standard',names:['Spieler 1','Spieler 2'],bots:[0,0],linkedIndex:null,profileIds:[null,null]});
 function accountLabel(){
   if(Cloud.backend==='firebase') return Cloud.email||'Google-Konto';
   if(Cloud.backend==='claude') return 'Mein Claude-Konto';
@@ -470,14 +486,16 @@ function go(screen){ if(S.screen==='game') saveIfDone(); S.screen=screen; S.edit
 function saveIfDone(){
   if(match&&match.finished&&!S.saved){
     S.saved=true;
-    // Bei Firebase-Konto-Anmeldung zählen nur mit dem Konto verknüpfte Spieler dauerhaft;
-    // nicht verknüpfte ("Gast") liefern nur die Live-Werte während des laufenden Spiels.
-    // Sonst (claude.ai oder ganz ohne Konto-System) wie bisher: alle menschlichen Spieler lokal speichern.
-    const keep = Cloud.backend==='firebase'
-      ? i=>!match.botLevel(i)&&match.c.linked?.[i]
-      : i=>!match.botLevel(i);
-    const rs=match.players.map((_,i)=>i).filter(keep).map(i=>recordOf(match,i));
-    if(rs.length){ Store.add(rs); Cloud.push(rs); }
+    // claude.ai: wie bisher automatisch alles lokal + im Claude-Konto sichern, ohne Profile.
+    // Sonst (GitHub Pages / lokal ohne Konto): nur Spieler mit einem gespeicherten Profil oder
+    // mit dem angemeldeten Google-Konto werden dauerhaft gespeichert; frei eingetippte Gäste
+    // zählen nur für die laufende Partie und verschwinden danach wieder.
+    const human=match.players.map((_,i)=>i).filter(i=>!match.botLevel(i));
+    const keep=Cloud.backend==='claude'?human:human.filter(i=>match.c.profileLinked?.[i]||match.c.googleLinked?.[i]);
+    const pairs=keep.map(i=>({i,r:recordOf(match,i)}));
+    if(pairs.length) Store.add(pairs.map(p=>p.r));
+    const toSync=pairs.filter(p=>Cloud.backend==='claude'||match.c.googleLinked?.[p.i]).map(p=>p.r);
+    if(toSync.length) Cloud.push(toSync);
   }
 }
 function startGame(){
@@ -490,7 +508,8 @@ function startGame(){
   });
   if(s.mode==='killer'&&names.length<2){ S.flash='Killer braucht mindestens 2 Spieler'; render(); return; }
   S.config=makeConfig({mode:s.mode,players:names,bots:s.names.map((_,i)=>botsOk?s.bots[i]:0),
-    linked:s.names.map((_,i)=>i===s.linkedIndex),startScore:s.startScore,inRule:s.inRule,outRule:s.outRule,
+    googleLinked:s.names.map((_,i)=>i===s.linkedIndex),profileLinked:s.profileIds.map(id=>!!id),
+    startScore:s.startScore,inRule:s.inRule,outRule:s.outRule,
     legs:s.legs,sets:s.sets,lives:s.lives,cricketVariant:s.cricketVariant});
   S.darts=[];S.mult=1;S.edit=null;S.saved=false;S.flash='';S.screen='game';rebuild();render();
 }
@@ -545,18 +564,28 @@ function viewSetup(){
      +chips('Legs pro Satz','legs',[1,2,3,5])+chips('Sätze zum Sieg','sets',[1,2,3,5]):''}
   ${s.mode==='cricket'?chips('Variante','cricketVariant',Object.keys(CRICKET_VARIANTS),v=>CRICKET_VARIANTS[v]):''}
   ${s.mode==='killer'?chips('Leben','lives',[3,5]):''}
-  <div class="grp"><label>Spieler (bis 6)</label>${s.names.map((n,i)=>{
-    const L=botsOk?s.bots[i]:0, linked=s.linkedIndex===i;
+  <div class="grp"><label>Spieler (bis 6)</label>${(()=>{const profiles=Profiles.load(); return s.names.map((n,i)=>{
+    const L=botsOk?s.bots[i]:0, linked=s.linkedIndex===i, pid=s.profileIds[i];
+    const prof=pid&&profiles.find(p=>p.id===pid);
     const field=linked?`<div class="botname">☁️ ${esc(accountLabel())}</div>`
       :L?`<div class="botname">🤖 ${LEVELS[L-1].n}</div>`
+      :prof?`<div class="botname">👤 ${esc(prof.name)}</div>`
       :`<input type="text" id="name${i}" data-name="${i}" maxlength="20" value="${esc(n)}" aria-label="Spieler ${i+1}">`;
-    return `<div class="prow">${field}
-    ${canLink?`<button data-link="${i}" title="Mit ${Cloud.backend==='firebase'?'Google':'Konto'} verknüpfen">${linked?'🔗':'👤🔗'}</button>`:''}
-    ${botsOk&&!linked?`<button data-bot="${i}" title="Mensch oder DartBot-Stufe wechseln">${L?'Stufe '+L:'👤'}</button>`:''}
-    ${s.names.length>1?`<button data-del="${i}" aria-label="Entfernen">✕</button>`:''}</div>`}).join('')}
+    const profSel=(!linked&&!L)?`<select data-prof="${i}" aria-label="Profil wählen" title="Profil wählen">
+        <option value="">Gast (einmalig)</option>
+        ${profiles.map(p=>`<option value="${esc(p.id)}" ${pid===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}
+        <option value="__new__">+ Neues Profil …</option>
+      </select>`:'';
+    return `<div class="prow">${field}${profSel}
+    ${canLink&&!prof?`<button data-link="${i}" title="Mit ${Cloud.backend==='firebase'?'Google':'Konto'} verknüpfen">${linked?'🔗':'👤🔗'}</button>`:''}
+    ${botsOk&&!linked&&!prof?`<button data-bot="${i}" title="Mensch oder DartBot-Stufe wechseln">${L?'Stufe '+L:'👤'}</button>`:''}
+    ${s.names.length>1?`<button data-del="${i}" aria-label="Entfernen">✕</button>`:''}</div>`}).join('');})()}
     ${s.names.length<6?`<button data-add>＋ Spieler hinzufügen</button>`:''}
     ${botsOk?`<div class="hint" style="margin-top:6px">Mit 👤 wechselst du zwischen Mensch und DartBot (Stufe 1 Anfänger bis 5 Weltklasse).</div>`:`<div class="hint" style="margin-top:6px">DartBot gibt es für 01er und Cricket.</div>`}
-    ${accounts?`<div class="hint" style="margin-top:6px">${canLink?'🔗 verknüpft genau einen Spieler mit deinem angemeldeten Konto – nur dessen Statistiken werden dauerhaft gespeichert und geräteübergreifend synchronisiert. Alle anderen zählen nur für dieses Spiel.':'Melde dich oben an, um einen Spieler mit deinem Konto zu verknüpfen und seine Statistiken dauerhaft zu speichern.'}</div>`:''}</div>
+    <div class="hint" style="margin-top:6px">👤 Ein Profil speichert die Statistiken dieses Spielers dauerhaft auf diesem Gerät (kein Konto nötig). Gäste zählen nur für diese Partie.</div>
+    ${accounts?`<div class="hint" style="margin-top:6px">${canLink?'🔗 verknüpft zusätzlich einen Spieler mit deinem angemeldeten Konto – seine Statistiken werden dann auch geräteübergreifend synchronisiert.':'Melde dich oben an, um zusätzlich einen Spieler mit deinem Konto zu verknüpfen und geräteübergreifend zu synchronisieren.'}</div>`:''}
+    ${Profiles.load().length?`<div class="hint" style="margin-top:6px">Gespeicherte Profile: ${Profiles.load().map(p=>`<span style="display:inline-flex;align-items:center;gap:3px;margin-right:8px">${esc(p.name)} <button data-delprof="${esc(p.id)}" style="padding:1px 6px" aria-label="Profil ${esc(p.name)} löschen">✕</button></span>`).join('')}</div>`:''}
+  </div>
   ${S.flash?`<div class="msg">${esc(S.flash)}</div>`:''}
   <button class="pri" data-start style="padding:18px;font-size:20px">Start</button></div>`;
 }
@@ -654,16 +683,16 @@ function render(){
   persist(); scheduleBot();
 }
 $app.addEventListener('click',e=>{
-  const b=e.target.closest('[data-go],[data-set],[data-setcat],[data-add],[data-del],[data-bot],[data-link],[data-start],[data-hit],[data-m],[data-undo],[data-edit],[data-finish],[data-canceledit],[data-reset],[data-reset-yes],[data-reset-no],[data-resync],[data-signin],[data-signout]');
+  const b=e.target.closest('[data-go],[data-set],[data-setcat],[data-add],[data-del],[data-bot],[data-link],[data-delprof],[data-start],[data-hit],[data-m],[data-undo],[data-edit],[data-finish],[data-canceledit],[data-reset],[data-reset-yes],[data-reset-no],[data-resync],[data-signin],[data-signout]');
   if(!b) return; const d=b.dataset;
   if('canceledit' in d){e.preventDefault();S.edit=null;render();return}
   if('go' in d){S.flash='';if(d.go==='game'){S.screen='game';render()}else go(d.go);return}
   if('setcat' in d){const k=d.setcat;S.setup.category=k;if(!CATEGORIES[k].modes.includes(S.setup.mode))S.setup.mode=CATEGORIES[k].modes[0];render();return}
   if('set' in d){const k=d.set,cur=S.setup[k];S.setup[k]=typeof cur==='number'?Number(d.v):d.v;render();return}
-  if('add' in d){S.setup.names.push(`Spieler ${S.setup.names.length+1}`);S.setup.bots.push(0);render();return}
+  if('add' in d){S.setup.names.push(`Spieler ${S.setup.names.length+1}`);S.setup.bots.push(0);S.setup.profileIds.push(null);render();return}
   if('del' in d){
     const i=+d.del;
-    S.setup.names.splice(i,1);S.setup.bots.splice(i,1);
+    S.setup.names.splice(i,1);S.setup.bots.splice(i,1);S.setup.profileIds.splice(i,1);
     if(S.setup.linkedIndex===i) S.setup.linkedIndex=null;
     else if(S.setup.linkedIndex>i) S.setup.linkedIndex--;
     render();return;
@@ -671,12 +700,18 @@ $app.addEventListener('click',e=>{
   if('bot' in d){
     const i=+d.bot;
     if(S.setup.linkedIndex===i) S.setup.linkedIndex=null; // Bot kann nicht gleichzeitig verknüpft sein
+    S.setup.profileIds[i]=null;
     S.setup.bots[i]=(S.setup.bots[i]+1)%(LEVELS.length+1);render();return;
   }
   if('link' in d){
     const i=+d.link;
     if(S.setup.linkedIndex===i){ S.setup.linkedIndex=null; S.setup.names[i]=`Spieler ${i+1}`; }
-    else{ S.setup.linkedIndex=i; S.setup.bots[i]=0; S.setup.names[i]=accountLabel(); }
+    else{ S.setup.linkedIndex=i; S.setup.bots[i]=0; S.setup.profileIds[i]=null; S.setup.names[i]=accountLabel(); }
+    render();return;
+  }
+  if('delprof' in d){
+    Profiles.remove(d.delprof);
+    S.setup.profileIds=S.setup.profileIds.map(id=>id===d.delprof?null:id);
     render();return;
   }
   if('start' in d){startGame();return}
@@ -693,12 +728,31 @@ $app.addEventListener('click',e=>{
   if('signout' in d){e.preventDefault();Cloud.signOut().catch(e=>console.warn(e));return}
 });
 $app.addEventListener('input',e=>{ if(e.target.dataset.name!==undefined) S.setup.names[+e.target.dataset.name]=e.target.value; });
+$app.addEventListener('change',e=>{
+  const sel=e.target.closest('select[data-prof]');
+  if(!sel) return;
+  const i=+sel.dataset.prof, v=sel.value;
+  if(v==='__new__'){
+    const name=(prompt('Name für das neue Profil:',S.setup.names[i]?.trim()||'')||'').trim();
+    if(name){
+      const p=Profiles.add(name);
+      S.setup.profileIds[i]=p.id;S.setup.names[i]=p.name;S.setup.bots[i]=0;
+      if(S.setup.linkedIndex===i) S.setup.linkedIndex=null;
+    }
+    render();return;
+  }
+  if(!v){ S.setup.profileIds[i]=null; render(); return; }
+  const p=Profiles.load().find(p=>p.id===v);
+  if(p){ S.setup.profileIds[i]=v;S.setup.names[i]=p.name;S.setup.bots[i]=0; if(S.setup.linkedIndex===i) S.setup.linkedIndex=null; }
+  render();
+});
 
 function start(data){
   if(data&&data.setup){
     S.setup={...defaultSetup(),...data.setup};
     if(!S.setup.category) S.setup.category=catOf(S.setup.mode);
     if(!Array.isArray(S.setup.bots)||S.setup.bots.length!==S.setup.names.length) S.setup.bots=S.setup.names.map(()=>0);
+    if(!Array.isArray(S.setup.profileIds)||S.setup.profileIds.length!==S.setup.names.length) S.setup.profileIds=S.setup.names.map(()=>null);
     S.config=data.config||null;S.darts=data.darts||[];S.screen=data.screen||'home';rebuild();
   }
   render();
