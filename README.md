@@ -1,6 +1,18 @@
 # Dart Scorer (Stufe 1 und 2)
 
-## Starten
+## HTML-App (sofort nutzbar, kein Setup)
+https://claude.ai/artifact/CRLUUiPwyopZWAqMvZnqhJ
+
+Läuft direkt im Browser, auch auf dem Handy. Enthält 01er, Partyspiele
+(Cricket-Varianten, Around the Clock, Shanghai, Killer, Hammer-Cricket,
+Catch 40, Bermuda), DartBot und Checkout-Vorschläge. Statistiken werden
+pro Spieler gespeichert und synchronisieren sich automatisch über alle
+Geräte, auf denen man bei Claude angemeldet ist. Der Link ist privat;
+nur wer ihn von dir bekommt, kann die Seite öffnen. Quelle: `html_app/index.html`.
+
+## Flutter-App
+
+### Starten
 1. Flutter installieren: https://docs.flutter.dev/get-started/install
 2. Im Projektordner: `flutter pub get`, dann `flutter run`
 Lokale Spiele, Statistiken und Face ID gehen sofort, ohne Konto.
@@ -31,7 +43,7 @@ datenschutzfreundliche Anmeldung (z. B. "Mit Apple anmelden"). Noch nicht enthal
   kostet das Dreifache der Zielzahl. Automaten anderer Marken können abweichen.
 
 ## Grenzen
-- Statistiken liegen nur auf dem jeweiligen Gerät.
+- Statistiken der Flutter-App liegen nur auf dem jeweiligen Gerät.
 - Online-Regeln werden in der App geprüft, nicht auf dem Server: gedacht für
   Spiele unter Freunden.
 - Die Kamera-Erkennung (Stufe 3) ist noch nicht enthalten.
